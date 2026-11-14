@@ -1,4 +1,4 @@
-        const UI_Controller = {
+const UI_Controller = {
             ordenActivaId: null,
 
             switchTab(tabId) {
@@ -799,8 +799,21 @@
 
                 let mecanicos = State.personal.filter(p => p.rol && p.rol.includes('Mecánico'));
                 
+                const esDeMecanico = (o, m) => (o.tecnico_user_id && o.tecnico_user_id === m.user_id) || (o.tecnico_asignado && o.tecnico_asignado.toLowerCase() === m.nombre?.toLowerCase());
+
                 if (targetMechanicVal !== 'ALL') {
                     mecanicos = mecanicos.filter(p => (p.user_id && p.user_id === targetMechanicVal) || p.id == targetMechanicVal);
+                } else {
+                    // En "Todos": se ocultan los dados de baja, EXCEPTO si tuvieron órdenes
+                    // en el periodo consultado (para que un mes pasado siga cuadrando completo).
+                    mecanicos = mecanicos.filter(m => {
+                        if (!m.fecha_egreso) return true;
+                        return State.orders.some(o => {
+                            if (o.estado === 'Cancelada' || !esDeMecanico(o, m)) return false;
+                            const oDate = Utils.parseFechaLocal(o.fecha_ingreso || o.fecha_registro);
+                            return oDate >= start && oDate <= end;
+                        });
+                    });
                 }
 
                 if(mecanicos.length === 0) {
@@ -816,8 +829,7 @@
                     const ordenesAsignadas = State.orders.filter(o => {
                         if (o.estado === 'Cancelada') return false;
                         const oDate = Utils.parseFechaLocal(o.fecha_ingreso || o.fecha_registro);
-                        const isMec = (o.tecnico_user_id && o.tecnico_user_id === m.user_id) || (o.tecnico_asignado && o.tecnico_asignado.toLowerCase() === m.nombre?.toLowerCase());
-                        return isMec && (oDate >= start && oDate <= end);
+                        return esDeMecanico(o, m) && (oDate >= start && oDate <= end);
                     });
 
                     const ordenesTerminadas = ordenesAsignadas.filter(o => o.estado === 'Terminado' || o.estado === 'Entregado');
@@ -841,7 +853,7 @@
                                     </div>
                                     <div>
                                         <h3 class="font-bold text-slate-900 text-sm">${Utils.escapeHtml(m.nombre)}</h3>
-                                        <p class="text-xs text-slate-400">Técnico Mecánico</p>
+                                        <p class="text-xs text-slate-400">Técnico Mecánico${m.fecha_egreso ? ' · <span class="text-rose-500 font-bold">Baja</span>' : ''}</p>
                                     </div>
                                 </div>
                                 <span class="text-xs font-black px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
@@ -875,7 +887,7 @@
 
                     rowsHtml += `
                         <tr class="border-b hover:bg-slate-50">
-                            <td class="py-3 px-4 font-bold text-slate-800">${Utils.escapeHtml(m.nombre)}</td>
+                            <td class="py-3 px-4 font-bold text-slate-800">${Utils.escapeHtml(m.nombre)}${m.fecha_egreso ? ' <span class="ml-1 text-[10px] font-bold text-rose-500">(Baja)</span>' : ''}</td>
                             <td class="py-3 px-4 text-center font-semibold text-slate-600">${ordenesAsignadas.length}</td>
                             <td class="py-3 px-4 text-center font-extrabold text-emerald-600">${ordenesTerminadas.length}</td>
                             <td class="py-3 px-4 text-center">
@@ -1016,22 +1028,29 @@
                     })
                     .join('');
 
-                // Todos los mecánicos (activos + dados de baja) para el filtro de reportes históricos.
-                const mecOptionsTodos = State.personal
-                    .filter(p => p.rol && p.rol.includes('Mecánico'))
+                // Filtro de Productividad: activos arriba; los dados de baja van en un grupo
+                // aparte al final (se conservan para poder consultar su historial).
+                const mecOptionsBaja = State.personal
+                    .filter(p => p.rol && p.rol.includes('Mecánico') && p.fecha_egreso)
                     .map(m => {
                         const val = Utils.escapeHtml(m.user_id || m.id);
-                        const etiquetaBaja = m.fecha_egreso ? ' (Baja)' : '';
-                        return `<option value="${val}">🔧 ${Utils.escapeHtml(m.nombre)}${etiquetaBaja}</option>`;
+                        return `<option value="${val}">🔧 ${Utils.escapeHtml(m.nombre)} (Baja)</option>`;
                     })
                     .join('');
 
                 const html = '<option value="">👤 Sin Asignar</option>' + mecOptionsActivos;
-                const htmlFilter = '<option value="ALL">👥 Todos los Mecánicos</option>' + mecOptionsTodos;
+                const htmlFilter = '<option value="ALL">👥 Todos los Mecánicos Activos</option>'
+                    + mecOptionsActivos
+                    + (mecOptionsBaja ? `<optgroup label="── Dados de baja (historial) ──">${mecOptionsBaja}</optgroup>` : '');
 
                 fSel.innerHTML = html; 
                 mSel.innerHTML = html;
-                if (pSel) pSel.innerHTML = htmlFilter;
+                if (pSel) {
+                    const prevVal = pSel.value;
+                    pSel.innerHTML = htmlFilter;
+                    // Conserva la selección actual si sigue existiendo tras recargar el personal.
+                    if (prevVal && [...pSel.options].some(o => o.value === prevVal)) pSel.value = prevVal;
+                }
             },
 
             populateQuoteOrdersDropdown() {
@@ -2502,4 +2521,3 @@
                 State.confirmCallback = null;
             }
         };
-
