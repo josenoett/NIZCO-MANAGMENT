@@ -113,7 +113,7 @@ const UI_Controller = {
                     entradasNoOperativas, salidasNoOperativas,
                     totalPrestadoHistorico, totalDevueltoHistorico, saldoPrestamosPendiente,
                     nominaPagadaPeriodo, aplicaControlNomina, inicioControlNomina, nominaCorrespondienteControl, nominaPagadaControl, nominaPendientePago,
-                    costoNominaPeriodo, nominaFinalConDescuentos, desglosePersonal, rentaMensual, serviciosMensuales, impuestosMensuales,
+                    costoNominaPeriodo, nominaFinalConDescuentos, nominaBase, desglosePersonal, rentaMensual, serviciosMensuales, impuestosMensuales,
                     rentaProrrateada, serviciosProrrateados, impuestosProrrateados, totalGastosFijosProrrateados,
                     cuentasPorCobrar, totalPendienteCobro, listaProductividad,
                     comprasPorProveedor, refaccionesPeriodo, totalIngresosCobrados, ventasNetasSinIva16,
@@ -218,7 +218,7 @@ const UI_Controller = {
             
                         <div class="mb-4 bg-slate-50 p-3.5 rounded-2xl border border-slate-200">
                             <h3 class="font-bold border-b pb-1.5 mb-2 uppercase text-[10px] text-purple-800 flex justify-between items-center">
-                                <span>📋 NÓMINA DEVENGADA DEL PERIODO (LO QUE CORRESPONDE PAGAR)</span>
+                                <span>📋 NÓMINA DEVENGADA DEL PERIODO (LO QUE CORRESPONDE PAGAR${nominaBase === 'devengada' ? '' : ' · SOLO REFERENCIA'})</span>
                                 <span class="text-xs font-black text-purple-900">${Utils.formatter.format(costoNominaPeriodo)}</span>
                             </h3>
                             <table class="w-full text-left border-collapse text-[10px]">
@@ -256,7 +256,7 @@ const UI_Controller = {
                                     <div class="flex justify-between"><span>Nómina correspondiente (neta de descuentos):</span><span class="font-bold">${Utils.formatter.format(nominaCorrespondienteControl)}</span></div>
                                     <div class="flex justify-between"><span>Pagada según Tesorería (ya restada de Caja/Banco):</span><span class="font-bold">${Utils.formatter.format(nominaPagadaControl)}</span></div>
                                     <div class="flex justify-between font-black ${estado.cls}"><span>${estado.txt}:</span><span>${Utils.formatter.format(Math.abs(pend))}</span></div>
-                                    <span class="text-[9px] text-slate-400">Los pagos de nómina salen de Caja/Banco pero no se restan otra vez de la Utilidad: ahí ya entra la nómina devengada. Para quien cobra con semana desfasada, su sueldo y sus descuentos por asistencia se comparan contra el pago de la semana siguiente.</span>
+                                    <span class="text-[9px] text-slate-400">La Utilidad toma la nómina tal como se pagó en "Nómina de la semana". Este control solo avisa si lo pagado no coincide con lo que correspondía según sueldos y asistencia (para quien cobra con semana desfasada se compara contra la semana anterior); no cambia la Utilidad.</span>
                                 </div>`;
                             })() : `<p class="mt-2 text-[9px] text-slate-400">Pagos de nómina en Tesorería durante el periodo: ${Utils.formatter.format(nominaPagadaPeriodo)} (restados de Caja/Banco, no de la Utilidad).</p>`}
                         </div>
@@ -294,7 +294,7 @@ const UI_Controller = {
                                     <span class="text-rose-600">${Utils.formatter.format(egresosManuales)}</span>
                                 </div>
                                 <div class="flex justify-between text-slate-600 pl-3">
-                                    <span>(-) Costo Total de Nómina (Neta de Descuentos):</span>
+                                    <span>(-) Costo Total de Nómina ${nominaBase === 'pagada' ? '(pagada según Tesorería)' : nominaBase === 'mixta' ? '(devengada antes del arranque + pagada desde el arranque)' : '(Neta de Descuentos)'}:</span>
                                     <span class="text-rose-600">${Utils.formatter.format(nominaFinalConDescuentos)}</span>
                                 </div>
                                 <div class="flex justify-between text-slate-600 pl-3">

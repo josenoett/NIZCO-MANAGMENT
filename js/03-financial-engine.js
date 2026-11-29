@@ -316,9 +316,9 @@
                     if (e.categoria === "Nómina" && mAmt < 0) {
                         deduccionesNomina += Math.abs(mAmt);
                     } else if (e.categoria === "Nómina") {
-                        // PAGO de nómina (depósito o efectivo entregado). Es dinero que sale de caja/banco,
-                        // pero NO se resta otra vez de la Utilidad: el costo de nómina ya entra por lo
-                        // devengado según el sueldo de cada colaborador (Nómina y Personal).
+                        // PAGO de nómina (depósito o efectivo entregado). Sale de caja/banco y, desde la
+                        // fecha de arranque del control, ES el costo de nómina de la Utilidad (ver abajo).
+                        // No se suma a Gastos Operativos para no contarlo dos veces.
                         nominaPagadaPeriodo += mAmt;
                         desgloseNominaPagada.push({ fecha: e.fecha, concepto: e.concepto, metodo: e.metodo_pago, monto: mAmt });
                         if (metodo === 'efectivo') salidasEfectivo += mAmt;
@@ -392,7 +392,37 @@
 
                 // Costo real de nómina que se resta de la Utilidad: devengado MENOS descuentos ya aplicados.
                 // (Antes el PDF usaba el devengado sin descontar — quedaba distinto al Dashboard.)
-                const nominaFinalConDescuentos = costoNominaPeriodo - deduccionesNomina;
+                let nominaFinalConDescuentos = costoNominaPeriodo - deduccionesNomina;
+
+                // ---------- Nómina para la Utilidad: LO PAGADO en Tesorería ----------
+                // Desde la fecha de arranque del control de nómina (cuando se empezó a capturar cada
+                // pago en Tesorería), el costo de nómina que se resta de la Utilidad es exactamente lo
+                // que se pagó en el periodo ("Nómina de la semana"), con sus descuentos ya aplicados.
+                // Así la Utilidad y el reparto cuadran peso por peso con lo que salió de caja/banco.
+                // Antes de esa fecha no hay pagos capturados, así que ahí se sigue usando lo devengado.
+                let nominaBase = 'devengada';
+                const _inicioNP = State.nominaControlInicio ? Utils.parseFechaLocal(State.nominaControlInicio) : null;
+                const inicioNominaPagada = (_inicioNP && !isNaN(_inicioNP)) ? new Date(_inicioNP.getFullYear(), _inicioNP.getMonth(), _inicioNP.getDate(), 0, 0, 0, 0) : null;
+                if (inicioNominaPagada && !isNaN(inicioNominaPagada) && end >= inicioNominaPagada) {
+                    const esPagoNomina = e => e.categoria === 'Nómina' && (parseFloat(e.monto) || 0) > 0;
+                    const pagadoDesdeInicio = gastosPeriodo
+                        .filter(e => esPagoNomina(e) && Utils.parseFechaLocal(e.fecha) >= inicioNominaPagada)
+                        .reduce((a, e) => a + Math.round(parseFloat(e.monto) * 100) / 100, 0);
+                    if (start >= inicioNominaPagada) {
+                        nominaFinalConDescuentos = pagadoDesdeInicio;
+                        nominaBase = 'pagada';
+                    } else {
+                        // Periodo que cruza la fecha de arranque: devengado antes, pagado desde ese día.
+                        const finAntes = new Date(inicioNominaPagada.getTime() - 1);
+                        const devengadoAntes = this.computeNominaDevengada(start, finAntes).total;
+                        const deduccionesAntes = gastosPeriodo
+                            .filter(e => e.categoria === 'Nómina' && (parseFloat(e.monto) || 0) < 0 && Utils.parseFechaLocal(e.fecha) < inicioNominaPagada)
+                            .reduce((a, e) => a + Math.abs(parseFloat(e.monto) || 0), 0);
+                        nominaFinalConDescuentos = devengadoAntes - deduccionesAntes + pagadoDesdeInicio;
+                        nominaBase = 'mixta';
+                    }
+                    nominaFinalConDescuentos = Math.round(nominaFinalConDescuentos * 100) / 100;
+                }
 
                 // ---------- Control de pagos de nómina (correspondiente vs. pagada) ----------
                 // Solo desde la fecha de arranque configurada: antes de esa fecha los pagos no se
@@ -529,7 +559,7 @@
                     refaccionesCostBruto, refaccionesCostNeto, totalIvaAcreditablePagado,
                     listaComprasRefacciones, refaccionesPeriodo, comprasPorProveedor, gastosPeriodo,
                     egresosManuales, egresosManualesBruto, ivaGastosCfdi, deduccionesNomina, montosPorCategoria, listaGastosPorCategoriaPDF,
-                    costoNominaPeriodo, nominaFinalConDescuentos, desglosePersonal,
+                    costoNominaPeriodo, nominaFinalConDescuentos, nominaBase, desglosePersonal,
                     rentaMensual, serviciosMensuales, impuestosMensuales,
                     rentaProrrateada, serviciosProrrateados, impuestosProrrateados, costoFijosPeriodo, totalGastosFijosProrrateados,
                     totalGastos, ventasNetasSinIva16, totalIngresosCobrados,
@@ -783,8 +813,8 @@
                         { fecha: '2026-01-04', monto: -50, categoria: 'Nómina', metodo_pago: 'Efectivo', tiene_cfdi: false, concepto: 'Descuento prueba' },
                         { fecha: '2026-01-05', monto: 200, categoria: 'Pago de Préstamos / Socios', metodo_pago: 'Efectivo', tiene_cfdi: false, concepto: 'Devolución préstamo prueba' },
                         { fecha: '2026-01-05', monto: 108, categoria: 'Herramientas', metodo_pago: 'Transferencia', tiene_cfdi: true, concepto: 'Herramienta prueba' },
-                        // Pago real de nómina capturado en Tesorería: sale de caja, pero NO debe restarse
-                        // otra vez de la Utilidad (ya entra por lo devengado)
+                        // Pago real de nómina capturado en Tesorería: es el costo de nómina que entra a la Utilidad
+                        // (desde la fecha de arranque); no se duplica en Gastos Operativos
                         { fecha: '2026-01-06', monto: 700, categoria: 'Nómina', metodo_pago: 'Efectivo', tiene_cfdi: false, concepto: 'Pago nómina prueba' }
                     ];
                     State.nominaControlInicio = '2026-01-01';
@@ -806,16 +836,16 @@
 
                     assertClose('Caso completo: Refacciones Netas (sin IVA) = $400', R2.refaccionesCostNeto, 400);
                     assertClose('Caso completo: IVA Acreditable Total (refacciones + gastos) = $40', R2.totalIvaAcreditablePagado, 40);
-                    assertClose('Caso completo: Nómina Neta de Descuentos = $650', R2.nominaFinalConDescuentos, 650);
+                    assertClose('Caso completo: Nómina para la Utilidad = lo pagado en Tesorería ($700)', R2.nominaFinalConDescuentos, 700);
                     assertClose('Caso completo: Gastos Fijos Prorrateados (7 días) = $70', R2.totalGastosFijosProrrateados, 70);
                     assertClose('Prorrateo: agosto completo = exactamente 1 mes', this.fraccionDeMeses(new Date(2026, 7, 1), new Date(2026, 7, 31, 23, 59, 59)), 1, 0.000001);
                     assertClose('Prorrateo: febrero completo = exactamente 1 mes', this.fraccionDeMeses(new Date(2026, 1, 1), new Date(2026, 1, 28, 23, 59, 59)), 1, 0.000001);
                     assertClose('Prorrateo: semana 28-sep a 4-oct = 3/30 + 4/31', this.fraccionDeMeses(new Date(2026, 8, 28), new Date(2026, 9, 4, 23, 59, 59)), 3 / 30 + 4 / 31, 0.000001);
                     assertClose('Caso completo: Gastos Operativos (Herramienta con factura sin su IVA 8%) = $200', R2.egresosManuales, 200);
                     assertClose('Caso completo: Ventas Netas sin IVA = $2,000', R2.ventasNetasSinIva16, 2000);
-                    assertClose('Caso completo: Utilidad Neta = $680', R2.utilidadNeta, 680);
+                    assertClose('Caso completo: Utilidad Neta = $630', R2.utilidadNeta, 630);
                     assertClose('Caso completo: Balance de IVA a Pagar = $280', R2.balanceIvaNeto, 280);
-                    assertClose('Caso completo: Utilidad disponible = Utilidad Neta (el IVA no se descuenta dos veces) = $680', R2.utilidadDisponibleTrasIva, 680);
+                    assertClose('Caso completo: Utilidad disponible = Utilidad Neta (el IVA no se descuenta dos veces) = $630', R2.utilidadDisponibleTrasIva, 630);
                     assertClose('Caso completo: Utilidad Bruta sin IVA (2,000 − 400) = $1,600', R2.utilidadBruta, 1600);
                     assertClose('Caso completo: Saldo de Préstamos Pendiente = $300', R2.saldoPrestamosPendiente, 300);
                     assertClose('Caso completo: Movimiento No Operativo Neto = $300', R2.netoNoOperativo, 300);
@@ -835,10 +865,12 @@
                     const R3 = await this.computeCoreFinancials(start2, end2);
                     assertClose('Nómina con arranque 5-ene: correspondiente (3 días) = $300', R3.nominaCorrespondienteControl, 300);
                     assertClose('Nómina con arranque 5-ene: pendiente de pago = -$400', R3.nominaPendientePago, -400);
-                    assertClose('Nómina con arranque 5-ene: Utilidad Neta no cambia = $680', R3.utilidadNeta, 680);
+                    assertClose('Nómina con arranque 5-ene: antes devengado ($400 − $50), desde el 5 lo pagado ($700) = $1,050', R3.nominaFinalConDescuentos, 1050);
+                    assertClose('Nómina con arranque 5-ene: Utilidad Neta = $280', R3.utilidadNeta, 280);
                     State.nominaControlInicio = '2026-02-01';
                     const R4 = await this.computeCoreFinancials(start2, end2);
                     assertClose('Nómina: periodo anterior al arranque no aplica control', R4.aplicaControlNomina ? 1 : 0, 0);
+                    assertClose('Nómina: periodo anterior al arranque usa lo devengado ($700 − $50)', R4.nominaFinalConDescuentos, 650);
 
                     // ---------- Escenario 5: semana desfasada ----------
                     // Falta el sábado 3-ene con descuento de $100 a un colaborador con semana desfasada:
@@ -857,7 +889,8 @@
                     supabaseClient = mockSupabase([]);
                     const S1 = await this.computeCoreFinancials(new Date(2025, 11, 29, 0, 0, 0, 0), new Date(2026, 0, 4, 23, 59, 59, 999));
                     const S2 = await this.computeCoreFinancials(new Date(2026, 0, 5, 0, 0, 0, 0), new Date(2026, 0, 11, 23, 59, 59, 999));
-                    assertClose('Desfase: semana de la falta — Utilidad descuenta la falta (nómina neta $600)', S1.nominaFinalConDescuentos, 600);
+                    assertClose('Desfase: semana de la falta — Utilidad toma lo pagado esa semana ($700)', S1.nominaFinalConDescuentos, 700);
+                    assertClose('Desfase: semana siguiente — Utilidad toma el pago ya con la falta descontada ($600)', S2.nominaFinalConDescuentos, 600);
                     assertClose('Desfase: semana de la falta — control cuadra (pagado completo)', S1.nominaPendientePago, 0);
                     assertClose('Desfase: semana siguiente — control cuadra con el pago descontado', S2.nominaPendientePago, 0);
 
@@ -875,7 +908,8 @@
                     const N2 = await this.computeCoreFinancials(new Date(2026, 0, 12, 0, 0, 0, 0), new Date(2026, 0, 18, 23, 59, 59, 999));
                     const N3 = await this.computeCoreFinancials(new Date(2026, 0, 19, 0, 0, 0, 0), new Date(2026, 0, 25, 23, 59, 59, 999));
                     assertClose('Desfase: semana de ingreso — no aparece pendiente (se paga la semana siguiente)', N1.nominaPendientePago, 0);
-                    assertClose('Desfase: semana de ingreso — la Utilidad sí carga su sueldo ($700)', N1.nominaFinalConDescuentos, 700);
+                    assertClose('Desfase: semana de ingreso — sin pago todavía, la Utilidad no carga nómina ($0)', N1.nominaFinalConDescuentos, 0);
+                    assertClose('Desfase: segunda semana — la Utilidad carga el primer pago ($700)', N2.nominaFinalConDescuentos, 700);
                     assertClose('Desfase: segunda semana — cuadra con el pago de la primera', N2.nominaPendientePago, 0);
                     assertClose('Desfase: semana después de la baja — el último pago no sale como "pagado de más"', N3.nominaPendientePago, 0);
 
