@@ -256,7 +256,7 @@ const UI_Controller = {
                                     <div class="flex justify-between"><span>Nómina correspondiente (neta de descuentos):</span><span class="font-bold">${Utils.formatter.format(nominaCorrespondienteControl)}</span></div>
                                     <div class="flex justify-between"><span>Pagada según Tesorería (ya restada de Caja/Banco):</span><span class="font-bold">${Utils.formatter.format(nominaPagadaControl)}</span></div>
                                     <div class="flex justify-between font-black ${estado.cls}"><span>${estado.txt}:</span><span>${Utils.formatter.format(Math.abs(pend))}</span></div>
-                                    <span class="text-[9px] text-slate-400">Los pagos de nómina salen de Caja/Banco pero no se restan otra vez de la Utilidad: ahí ya entra la nómina devengada. Para quien cobra con semana desfasada, los descuentos por asistencia se comparan contra el pago de la semana siguiente.</span>
+                                    <span class="text-[9px] text-slate-400">Los pagos de nómina salen de Caja/Banco pero no se restan otra vez de la Utilidad: ahí ya entra la nómina devengada. Para quien cobra con semana desfasada, su sueldo y sus descuentos por asistencia se comparan contra el pago de la semana siguiente.</span>
                                 </div>`;
                             })() : `<p class="mt-2 text-[9px] text-slate-400">Pagos de nómina en Tesorería durante el periodo: ${Utils.formatter.format(nominaPagadaPeriodo)} (restados de Caja/Banco, no de la Utilidad).</p>`}
                         </div>
@@ -2280,12 +2280,6 @@ const UI_Controller = {
                 document.getElementById('nomina-viernes').value = this._viernesReciente();
                 document.getElementById('nomina-guardar-plantilla').checked = false;
 
-                // Referencia: lo que corresponde pagar por semana según Nómina y Personal
-                const activos = (State.personal || []).filter(p => !p.fecha_egreso || Utils.parseFechaLocal(p.fecha_egreso) >= new Date());
-                const semanalPersonal = activos.reduce((a, p) => a + (parseFloat(p.sueldo) || 0), 0);
-                const ref = document.getElementById('nomina-ref-personal');
-                if (ref) ref.textContent = Utils.formatter.format(semanalPersonal);
-                this._nominaSemanalPersonal = semanalPersonal;
 
                 await Attendance_Engine.fetchAll();
                 this.renderNominaRows();
@@ -2333,12 +2327,43 @@ const UI_Controller = {
                 aviso.innerHTML = lineas.length ? `<strong>Descuentos de asistencia de la semana:</strong><br>${lineas.join('<br>')}` : '';
             },
 
+            // Semana (lunes a domingo) que se paga en el viernes indicado: la semana en curso para
+            // quien cobra al día, la anterior para quien cobra con semana desfasada.
+            _semanaQueSePaga(viernes, persona) {
+                const desfasado = (State.nominaDesfase || []).map(String).includes(String(persona.id));
+                const atras = desfasado ? 7 : 0;
+                const lunes = Utils.parseFechaLocal(this._sumarDias(viernes, -4 - atras));
+                const domingo = Utils.parseFechaLocal(this._sumarDias(viernes, 2 - atras));
+                domingo.setHours(23, 59, 59, 999);
+                return { lunes, domingo, desfasado };
+            },
+
+            // Colaboradores a los que les toca pago en este viernes (incluye a quien ya se dio de
+            // baja pero todavía cobra su última semana desfasada) y cuánto corresponde a cada uno.
+            _nominaQueCorresponde(viernes) {
+                const lista = [];
+                if (!viernes) return { lista, total: 0 };
+                (State.personal || []).forEach(p => {
+                    const { lunes, domingo } = this._semanaQueSePaga(viernes, p);
+                    const monto = Financial_Engine.computeNominaDevengada(lunes, domingo, x => x === p).total;
+                    if (monto > 0) lista.push({ persona: p, monto: Math.round(monto * 100) / 100 });
+                });
+                return { lista, total: Math.round(lista.reduce((a, x) => a + x.monto, 0) * 100) / 100 };
+            },
+
             renderNominaRows() {
                 const cont = document.getElementById('nomina-rows');
                 if (!cont) return;
-                this.aplicarDescuentosNomina();
                 const viernes = document.getElementById('nomina-viernes').value;
-                const activos = (State.personal || []).filter(p => !p.fecha_egreso || Utils.parseFechaLocal(p.fecha_egreso) >= new Date());
+                // Referencia: lo que corresponde pagar este viernes según Nómina y Personal
+                // (respetando semana desfasada, altas y bajas a media semana).
+                const corresponde = this._nominaQueCorresponde(viernes);
+                this._nominaSemanalPersonal = corresponde.total;
+                const ref = document.getElementById('nomina-ref-personal');
+                if (ref) ref.textContent = Utils.formatter.format(corresponde.total);
+                this.aplicarDescuentosNomina();
+                const idsConPago = new Set(corresponde.lista.map(x => String(x.persona.id)));
+                const activos = (State.personal || []).filter(p => idsConPago.has(String(p.id)) || !p.fecha_egreso || Utils.parseFechaLocal(p.fecha_egreso) >= new Date());
                 cont.innerHTML = this._nominaRows.map((r, idx) => {
                     const fecha = viernes ? this._sumarDias(viernes, r.dia) : '';
                     const fStr = fecha ? Utils.parseFechaLocal(fecha).toLocaleDateString('es-MX', { weekday: 'short', day: '2-digit', month: 'short' }) : '';

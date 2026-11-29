@@ -403,12 +403,17 @@
                     const ctrlStart = new Date(Math.max(start, new Date(inicioControlNomina.getFullYear(), inicioControlNomina.getMonth(), inicioControlNomina.getDate(), 0, 0, 0, 0)));
                     if (ctrlStart <= end) {
                         aplicaControlNomina = true;
-                        const devengadoCtrl = this.computeNominaDevengada(ctrlStart, end).total;
-                        let deduccionesCtrl = 0;
-                        // Colaboradores con semana desfasada: el descuento por una incidencia se aplica en
-                        // el pago de la semana SIGUIENTE, así que para comparar contra lo pagado se mueve
-                        // 7 días. (La Utilidad no cambia: ahí el descuento cuenta en la semana en que ocurrió.)
+                        // Colaboradores con semana desfasada: lo que se les paga en este periodo es lo que
+                        // trabajaron 7 días antes (sueldo Y descuentos por incidencias). Para comparar contra
+                        // lo pagado, su nómina correspondiente se calcula sobre el periodo recorrido 7 días.
+                        // (La Utilidad no cambia: ahí el sueldo y el descuento cuentan en la semana trabajada.)
                         const desfaseSet = new Set((State.nominaDesfase || []).map(String));
+                        const esDesfasado = p => desfaseSet.has(String(p.id));
+                        const ctrlStartDesf = new Date(ctrlStart.getTime()); ctrlStartDesf.setDate(ctrlStartDesf.getDate() - 7);
+                        const endDesf = new Date(end.getTime()); endDesf.setDate(endDesf.getDate() - 7);
+                        const devengadoCtrl = this.computeNominaDevengada(ctrlStart, end, p => !esDesfasado(p)).total
+                            + this.computeNominaDevengada(ctrlStartDesf, endDesf, esDesfasado).total;
+                        let deduccionesCtrl = 0;
                         const incPorGasto = {};
                         ((typeof Attendance_Engine !== 'undefined' && Attendance_Engine.incidencias) || []).forEach(i => {
                             if (i.gasto_id) incPorGasto[String(i.gasto_id)] = i;
@@ -672,10 +677,12 @@
 
             // Nómina devengada (lo que corresponde pagar) entre dos fechas, prorrateando el sueldo
             // semanal de cada colaborador por los días que estuvo activo dentro del rango.
-            computeNominaDevengada(start, end) {
+            // `filtro` (opcional): función que decide qué colaboradores incluir.
+            computeNominaDevengada(start, end, filtro = null) {
                 let total = 0;
                 const desglose = [];
                 State.personal.forEach(p => {
+                    if (filtro && !filtro(p)) return;
                     if (p.fecha_egreso && Utils.parseFechaLocal(p.fecha_egreso) < start) return;
                     if (p.fecha_ingreso && Utils.parseFechaLocal(p.fecha_ingreso) > end) return;
 
@@ -853,6 +860,24 @@
                     assertClose('Desfase: semana de la falta — Utilidad descuenta la falta (nómina neta $600)', S1.nominaFinalConDescuentos, 600);
                     assertClose('Desfase: semana de la falta — control cuadra (pagado completo)', S1.nominaPendientePago, 0);
                     assertClose('Desfase: semana siguiente — control cuadra con el pago descontado', S2.nominaPendientePago, 0);
+
+                    // ---------- Escenario 5b: alta y baja con semana desfasada ----------
+                    // Mecánico que entra el lunes 5-ene: su primera semana se le paga hasta el 16-ene,
+                    // así que en la semana del 5 al 11 no debe aparecer como "pendiente por pagar".
+                    State.nominaDesfase = ['56'];
+                    State.personal = [{ id: 56, nombre: 'Mecánico Nuevo', rol: 'Mecánico', sueldo: 700, fecha_ingreso: '2026-01-05', fecha_egreso: '2026-01-18' }];
+                    State.expenses = [
+                        { id: 'g-n1', fecha: '2026-01-16', monto: 700, categoria: 'Nómina', metodo_pago: 'Efectivo', concepto: 'Pago 1a semana' },
+                        { id: 'g-n2', fecha: '2026-01-23', monto: 700, categoria: 'Nómina', metodo_pago: 'Efectivo', concepto: 'Pago última semana (ya dado de baja)' }
+                    ];
+                    if (typeof Attendance_Engine !== 'undefined') Attendance_Engine.incidencias = [];
+                    const N1 = await this.computeCoreFinancials(new Date(2026, 0, 5, 0, 0, 0, 0), new Date(2026, 0, 11, 23, 59, 59, 999));
+                    const N2 = await this.computeCoreFinancials(new Date(2026, 0, 12, 0, 0, 0, 0), new Date(2026, 0, 18, 23, 59, 59, 999));
+                    const N3 = await this.computeCoreFinancials(new Date(2026, 0, 19, 0, 0, 0, 0), new Date(2026, 0, 25, 23, 59, 59, 999));
+                    assertClose('Desfase: semana de ingreso — no aparece pendiente (se paga la semana siguiente)', N1.nominaPendientePago, 0);
+                    assertClose('Desfase: semana de ingreso — la Utilidad sí carga su sueldo ($700)', N1.nominaFinalConDescuentos, 700);
+                    assertClose('Desfase: segunda semana — cuadra con el pago de la primera', N2.nominaPendientePago, 0);
+                    assertClose('Desfase: semana después de la baja — el último pago no sale como "pagado de más"', N3.nominaPendientePago, 0);
 
                     // ---------- Escenario 6: renta pagada, reparto a socios y saldos desde el arranque ----------
                     State.nominaDesfase = [];
