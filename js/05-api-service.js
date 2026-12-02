@@ -1,16 +1,39 @@
         const API_Service = {
             _lastSync: { orders: 0, personal: 0, expenses: 0, pagos: 0, ingresosExtra: 0 },
             STALE_MS: 60000,
+            descuentoDisponible: true,
+
+            // Historial de cambios de una orden (incluye sus refacciones y pagos). Requiere sql/010.
+            async fetchHistorialOrden(ordenId) {
+                const { data, error } = await supabaseClient
+                    .from('bitacora_cambios')
+                    .select('id, fecha, tabla, registro_id, accion, cambios, usuario_email')
+                    .eq('orden_id', ordenId)
+                    .order('fecha', { ascending: false })
+                    .limit(200);
+                if (error) throw error;
+                return data || [];
+            },
 
             async fetchOrders(force = false) {
                 const isFresh = !force && (Date.now() - this._lastSync.orders) < this.STALE_MS;
                 if (!isFresh && supabaseClient) {
                     try {
-                        const { data: ordersData, error: ordersError } = await supabaseClient
+                        // diagnostico_tecnico: antes no se traía y al guardar el modal se borraba el diagnóstico.
+                        // descuento/descuento_motivo: requieren sql/010; si aún no se corre, se cae a la consulta base.
+                        const COLS_BASE = 'id, cliente_nombre, cliente_telefono, auto_marca, auto_modelo, auto_placas, kilometraje, tecnico_asignado, tecnico_user_id, estado, costo_mano_obra, costo_refacciones, total_cobrado, estado_pago, metodo_pago, fecha_ingreso, fecha_egreso, requiere_factura, total_iva, conceptos, facturado, diagnostico_tecnico';
+                        let { data: ordersData, error: ordersError } = await supabaseClient
                             .from('ordenes_trabajo')
-                           .select('id, cliente_nombre, cliente_telefono, auto_marca, auto_modelo, auto_placas, kilometraje, tecnico_asignado, tecnico_user_id, estado, costo_mano_obra, costo_refacciones, total_cobrado, estado_pago, metodo_pago, fecha_ingreso, fecha_egreso, requiere_factura, total_iva, conceptos, facturado')
+                            .select(COLS_BASE + ', descuento, descuento_motivo')
                             .order('id', { ascending: false });
-                        
+                        if (ordersError && /descuento/i.test(ordersError.message || '')) {
+                            this.descuentoDisponible = false;
+                            ({ data: ordersData, error: ordersError } = await supabaseClient
+                                .from('ordenes_trabajo').select(COLS_BASE).order('id', { ascending: false }));
+                        } else if (!ordersError) {
+                            this.descuentoDisponible = true;
+                        }
+
                         if (ordersError) throw ordersError;
                         State.orders = (ordersData || []).map(o => ({ 
                             ...o, 

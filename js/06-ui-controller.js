@@ -1480,6 +1480,30 @@ const UI_Controller = {
                 document.getElementById('modal-fecha-egreso').value = o.fecha_egreso ? o.fecha_egreso.split('T')[0] : '';
 
                 State.modalEditingConcepts = o.conceptos ? structuredClone(o.conceptos) : [];
+
+                // Descuento explícito (motivo guardado como "Motivo — detalle")
+                const motivoGuardado = String(o.descuento_motivo || '');
+                const sepIdx = motivoGuardado.indexOf(' — ');
+                const motivoTipo = sepIdx >= 0 ? motivoGuardado.slice(0, sepIdx) : motivoGuardado;
+                const motivoNota = sepIdx >= 0 ? motivoGuardado.slice(sepIdx + 3) : '';
+                const dEl = document.getElementById('modal-descuento');
+                const dSel = document.getElementById('modal-descuento-motivo');
+                const dNota = document.getElementById('modal-descuento-nota');
+                if (dEl) dEl.value = parseFloat(o.descuento) > 0 ? parseFloat(o.descuento) : '';
+                if (dSel) {
+                    const existe = [...dSel.options].some(op => op.value === motivoTipo);
+                    dSel.value = existe ? motivoTipo : (motivoTipo ? 'Otro' : '');
+                }
+                if (dNota) dNota.value = (dSel && dSel.value === 'Otro' && motivoTipo && motivoTipo !== 'Otro') ? motivoGuardado : motivoNota;
+                const dBox = document.getElementById('modal-descuento-box');
+                if (dBox) dBox.style.display = API_Service.descuentoDisponible ? '' : 'none';
+
+                // Historial: se carga solo al abrir la sección
+                const hBox = document.getElementById('modal-historial-box');
+                if (hBox) hBox.open = false;
+                const hCont = document.getElementById('modal-historial-container');
+                if (hCont) hCont.innerHTML = '';
+
                 const mSel = document.getElementById('modal-metodo-pago');
                 if(mSel) mSel.value = o.metodo_pago || "Efectivo";
 
@@ -1496,6 +1520,128 @@ const UI_Controller = {
             },
 
             closeModal() { document.getElementById('modal-edit-order').classList.add('hidden'); },
+
+            // ================================================================================
+            // HISTORIAL DE CAMBIOS: lee bitacora_cambios (llenada por triggers en la base de datos)
+            // ================================================================================
+            HISTORIAL_CAMPOS: {
+                ordenes_trabajo: {
+                    estado: 'Estado', estado_pago: 'Estado de pago', metodo_pago: 'Método de pago',
+                    total_cobrado: 'Total de la orden', descuento: 'Descuento', descuento_motivo: 'Motivo del descuento',
+                    requiere_factura: 'Requiere factura', facturado: 'Facturado', kilometraje: 'Kilometraje',
+                    fecha_ingreso: 'Fecha de ingreso', fecha_egreso: 'Fecha de entrega', tecnico_asignado: 'Mecánico',
+                    cliente_nombre: 'Cliente', cliente_telefono: 'Teléfono', auto_marca: 'Marca', auto_modelo: 'Modelo',
+                    auto_placas: 'Placas', diagnostico_tecnico: 'Diagnóstico'
+                },
+                compras_refacciones: {
+                    descripcion: 'Descripción', proveedor: 'Proveedor', costo_neto: 'Costo', precio_cliente: 'Precio cliente',
+                    metodo_pago: 'Método', tiene_cfdi: 'CFDI', fecha_compra: 'Fecha de compra', folio_ticket_factura: 'Folio'
+                },
+                pagos: { monto: 'Monto', metodo_pago: 'Método', fecha: 'Fecha', tipo: 'Tipo' }
+            },
+            HISTORIAL_MONEDA: ['total_cobrado', 'descuento', 'costo_neto', 'precio_cliente', 'monto'],
+
+            _histValor(campo, v) {
+                if (v === null || v === undefined || v === '') return '—';
+                if (this.HISTORIAL_MONEDA.includes(campo)) return Utils.formatter.format(parseFloat(v) || 0);
+                if (typeof v === 'boolean') return v ? 'Sí' : 'No';
+                if (/fecha/.test(campo) && /^\d{4}-\d{2}-\d{2}/.test(String(v))) {
+                    return Utils.parseFechaLocal(String(v)).toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric' });
+                }
+                const s = String(v);
+                return s.length > 80 ? s.slice(0, 80) + '…' : s;
+            },
+
+            _histParseConceptos(v) {
+                if (Array.isArray(v)) return v;
+                try { const p = JSON.parse(v || '[]'); return Array.isArray(p) ? p : []; } catch { return []; }
+            },
+
+            // Compara dos listas de conceptos y describe qué cambió en cada uno
+            _histDiffConceptos(antes, despues) {
+                const A = this._histParseConceptos(antes), D = this._histParseConceptos(despues);
+                const f = Utils.formatter.format;
+                const usados = new Set();
+                const lineas = [];
+                D.forEach((c, i) => {
+                    const key = String(c.descripcion || '').trim().toLowerCase();
+                    let j = A.findIndex((a, k) => !usados.has(k) && String(a.descripcion || '').trim().toLowerCase() === key);
+                    if (j < 0 && A[i] && !usados.has(i) && D.length === A.length) j = i; // mismo renglón, renombrado
+                    if (j < 0) {
+                        lineas.push(`➕ Agregado: <b>${Utils.escapeHtml(c.descripcion || 'Sin descripción')}</b> (${Number(c.cantidad) || 0} × ${f(Number(c.precio) || 0)})`);
+                        return;
+                    }
+                    usados.add(j);
+                    const a = A[j];
+                    const cambios = [];
+                    if (String(a.descripcion || '') !== String(c.descripcion || '')) cambios.push(`nombre "${Utils.escapeHtml(a.descripcion || '')}" → "${Utils.escapeHtml(c.descripcion || '')}"`);
+                    if ((Number(a.precio) || 0) !== (Number(c.precio) || 0)) cambios.push(`precio ${f(Number(a.precio) || 0)} → <b>${f(Number(c.precio) || 0)}</b>`);
+                    if ((Number(a.cantidad) || 0) !== (Number(c.cantidad) || 0)) cambios.push(`cantidad ${Number(a.cantidad) || 0} → <b>${Number(c.cantidad) || 0}</b>`);
+                    if ((a.categoria || '') !== (c.categoria || '')) cambios.push(`tipo ${a.categoria === 'mano-obra' ? 'Trabajo' : 'Refacc.'} → ${c.categoria === 'mano-obra' ? 'Trabajo' : 'Refacc.'}`);
+                    if (cambios.length) lineas.push(`✏️ <b>${Utils.escapeHtml(c.descripcion || 'Sin descripción')}</b>: ${cambios.join(', ')}`);
+                });
+                A.forEach((a, k) => {
+                    if (!usados.has(k)) lineas.push(`➖ Quitado: <b>${Utils.escapeHtml(a.descripcion || 'Sin descripción')}</b> (${Number(a.cantidad) || 0} × ${f(Number(a.precio) || 0)})`);
+                });
+                return lineas;
+            },
+
+            _histDescribir(reg) {
+                const c = reg.cambios || {};
+                const f = Utils.formatter.format;
+                const esc = Utils.escapeHtml;
+                const etiquetas = this.HISTORIAL_CAMPOS[reg.tabla] || {};
+                if (reg.tabla === 'ordenes_trabajo') {
+                    if (reg.accion === 'INSERT') return [`🆕 Orden creada · total ${f(parseFloat(c.total_cobrado) || 0)}`];
+                    if (reg.accion === 'DELETE') return ['🗑️ Orden eliminada'];
+                    const lineas = [];
+                    Object.keys(c).forEach(campo => {
+                        if (campo === 'conceptos') { lineas.push(...this._histDiffConceptos(c[campo].antes, c[campo].despues)); return; }
+                        if (!etiquetas[campo]) return; // campos derivados/técnicos (subtotales, IVA, ids)
+                        lineas.push(`${esc(etiquetas[campo])}: ${esc(this._histValor(campo, c[campo].antes))} → <b>${esc(this._histValor(campo, c[campo].despues))}</b>`);
+                    });
+                    return lineas;
+                }
+                if (reg.tabla === 'compras_refacciones') {
+                    if (reg.accion === 'INSERT') return [`🧾 Refacción registrada: <b>${esc(c.descripcion || '')}</b> · costo ${f(parseFloat(c.costo_neto) || 0)}${c.precio_cliente ? ` · precio cliente ${f(parseFloat(c.precio_cliente) || 0)}` : ''}`];
+                    if (reg.accion === 'DELETE') return [`🗑️ Refacción eliminada: <b>${esc(c.descripcion || '')}</b> · costo ${f(parseFloat(c.costo_neto) || 0)}`];
+                    return Object.keys(c).filter(k => etiquetas[k]).map(k =>
+                        `Refacción · ${esc(etiquetas[k])}: ${esc(this._histValor(k, c[k].antes))} → <b>${esc(this._histValor(k, c[k].despues))}</b>`);
+                }
+                if (reg.tabla === 'pagos') {
+                    if (reg.accion === 'INSERT') return [`💵 Pago registrado: <b>${f(parseFloat(c.monto) || 0)}</b> (${esc(c.metodo_pago || '—')})`];
+                    if (reg.accion === 'DELETE') return [`🗑️ Pago eliminado: ${f(parseFloat(c.monto) || 0)} (${esc(c.metodo_pago || '—')})`];
+                    return Object.keys(c).filter(k => etiquetas[k]).map(k =>
+                        `Pago · ${esc(etiquetas[k])}: ${esc(this._histValor(k, c[k].antes))} → <b>${esc(this._histValor(k, c[k].despues))}</b>`);
+                }
+                return [];
+            },
+
+            async cargarHistorialOrden(ordenId) {
+                const cont = document.getElementById('modal-historial-container');
+                if (!cont || !ordenId) return;
+                cont.innerHTML = '<p class="text-slate-400">Cargando historial…</p>';
+                try {
+                    const registros = await API_Service.fetchHistorialOrden(ordenId);
+                    const bloques = registros.map(reg => {
+                        const lineas = this._histDescribir(reg);
+                        if (!lineas.length) return '';
+                        const fecha = new Date(reg.fecha).toLocaleString('es-MX', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+                        const quien = reg.usuario_email ? Utils.escapeHtml(reg.usuario_email) : 'Sistema';
+                        return `
+                            <div class="bg-white border rounded-lg p-2">
+                                <div class="flex justify-between text-[10px] text-slate-400 mb-1"><span>${fecha}</span><span>${quien}</span></div>
+                                ${lineas.map(l => `<div class="leading-snug">${l}</div>`).join('')}
+                            </div>`;
+                    }).filter(Boolean);
+                    cont.innerHTML = bloques.length
+                        ? bloques.join('')
+                        : '<p class="text-slate-400">Sin cambios registrados. El historial empieza a guardarse desde que se activó la bitácora; los cambios anteriores no quedaron registrados.</p>';
+                } catch (err) {
+                    const msg = /bitacora_cambios/i.test(err.message || '') ? 'La bitácora aún no está instalada en la base de datos (falta correr sql/010).' : 'No se pudo cargar el historial: ' + Utils.escapeHtml(err.message || '');
+                    cont.innerHTML = `<p class="text-rose-500">${msg}</p>`;
+                }
+            },
             
             toggleModalPaymentMethod() {
                 const state = document.getElementById('modal-estado-pago').value;
@@ -1512,16 +1658,41 @@ const UI_Controller = {
                 else State.modalEditingConcepts[idx][field] = val;
                 this.calculateModalTotals();
             },
+            // Lee el descuento capturado en el modal. Devuelve monto, motivo final y si es válido.
+            leerDescuentoModal(subtotal) {
+                const monto = Math.round((parseFloat(document.getElementById('modal-descuento')?.value) || 0) * 100) / 100;
+                const tipo = document.getElementById('modal-descuento-motivo')?.value || '';
+                const nota = (document.getElementById('modal-descuento-nota')?.value || '').trim();
+                const motivo = monto > 0 ? (nota ? `${tipo || 'Otro'} — ${nota}` : tipo) : null;
+                let error = '';
+                if (monto < 0) error = 'El descuento no puede ser negativo.';
+                else if (monto > 0 && !tipo) error = 'Elige el motivo del descuento.';
+                else if (monto > 0 && tipo === 'Otro' && !nota) error = 'Escribe el detalle del motivo "Otro".';
+                else if (monto > subtotal + 0.001) error = 'El descuento no puede ser mayor que el subtotal de la orden.';
+                return { monto: Math.max(0, monto), motivo, error };
+            },
+
             calculateModalTotals() {
                 let m=0, r=0; State.modalEditingConcepts.forEach(c=>{ if(c.categoria==='mano-obra') m+=c.cantidad*c.precio; else r+=c.cantidad*c.precio; });
                 let subtotal = m + r;
+                const d = this.leerDescuentoModal(subtotal);
+                const descuento = d.error ? 0 : d.monto;
                 let requiereFactura = document.getElementById('modal-requiere-factura').checked;
-                let iva = requiereFactura ? subtotal * 0.16 : 0;
-                let total = subtotal + iva;
+                let iva = requiereFactura ? (subtotal - descuento) * 0.16 : 0;
+                let total = subtotal - descuento + iva;
 
                 document.getElementById('modal-sum-mano').innerText = Utils.formatter.format(m);
                 document.getElementById('modal-sum-ref').innerText = Utils.formatter.format(r);
+                const sd = document.getElementById('modal-sum-desc');
+                if (sd) sd.innerText = descuento > 0 ? '−' + Utils.formatter.format(descuento) : Utils.formatter.format(0);
                 document.getElementById('modal-sum-total').innerText = Utils.formatter.format(total);
+
+                const aviso = document.getElementById('modal-descuento-aviso');
+                if (aviso) {
+                    // Solo avisa de falta de motivo cuando ya hay monto; los errores de monto siempre
+                    aviso.textContent = d.error;
+                    aviso.classList.toggle('hidden', !d.error);
+                }
             },
 
             renderModalConcepts() {
@@ -1857,8 +2028,20 @@ const UI_Controller = {
                         else r += c.categoria === 'refacciones' ? c.cantidad * c.precio : 0; 
                     });
                     let subtotal = m + r;
-                    let ivaCalculado = requiereFactura ? subtotal * 0.16 : 0;
-                    let granTotal = subtotal + ivaCalculado;
+
+                    const puedeEditarPrecios = State.currentRole === 'Administrador' || State.currentRole === 'Contabilidad/Finanzas';
+                    // Descuento explícito: si el rol no edita precios, se respeta el que ya tenía la orden
+                    let descuento = ordenActual ? (parseFloat(ordenActual.descuento) || 0) : 0;
+                    let descuentoMotivo = ordenActual ? (ordenActual.descuento_motivo || null) : null;
+                    if (puedeEditarPrecios && API_Service.descuentoDisponible) {
+                        const d = this.leerDescuentoModal(subtotal);
+                        if (d.error) { showToast(d.error, true); return; }
+                        descuento = d.monto;
+                        descuentoMotivo = d.motivo;
+                    }
+
+                    let ivaCalculado = requiereFactura ? (subtotal - descuento) * 0.16 : 0;
+                    let granTotal = subtotal - descuento + ivaCalculado;
 
                     montoAbonoIngresado = parseFloat(document.getElementById('modal-monto-abono').value) || 0;
 
@@ -1871,8 +2054,12 @@ const UI_Controller = {
                     if (State.currentRole === 'Administrador' || State.currentRole === 'Contabilidad/Finanzas') { 
                         fields.costo_mano_obra = m; 
                         fields.costo_refacciones = r; 
-                        fields.total_cobrado = granTotal; 
+                        fields.total_cobrado = granTotal;
                         fields.conceptos = JSON.stringify(State.modalEditingConcepts);
+                        if (API_Service.descuentoDisponible) {
+                            fields.descuento = descuento;
+                            fields.descuento_motivo = descuento > 0 ? descuentoMotivo : null;
+                        }
                     }
                 }
 
@@ -1955,7 +2142,11 @@ const UI_Controller = {
                 }
                 
                 State.quoteItems = o.conceptos ? structuredClone(o.conceptos) : [];
-                document.getElementById('quote-discount').value = 0;
+                // Descuento de la orden → % del subtotal (sin redondear, para que el total cuadre al centavo)
+                const subOrden = State.quoteItems.reduce((a, c) => a + (Number(c.cantidad) || 0) * (Number(c.precio) || 0), 0);
+                const descOrden = parseFloat(o.descuento) || 0;
+                document.getElementById('quote-discount').value = (descOrden > 0 && subOrden > 0) ? (descOrden / subOrden * 100) : 0;
+                State.quoteDescuentoMotivo = descOrden > 0 ? (o.descuento_motivo || null) : null;
                 document.getElementById('quote-tax').value = o.requiere_factura ? 16 : 0; 
 
                 // Anticipos/abonos ya registrados para esta orden (tabla pagos)
@@ -2060,7 +2251,14 @@ const UI_Controller = {
                 const finalTotal = subtotalConDescuento + ivaMonto;
 
                 document.getElementById('pdf-subtotal').innerText = Utils.formatter.format(subtotal);
-                document.getElementById('pdf-discount').innerText = Utils.formatter.format(descuentoMonto);
+                document.getElementById('pdf-discount').innerText = descuentoMonto > 0 ? '−' + Utils.formatter.format(descuentoMonto) : Utils.formatter.format(0);
+                const dLbl = document.getElementById('pdf-discount-label');
+                if (dLbl) {
+                    // El motivo se muestra solo si es de cara al cliente (no "Redondeo"/"Otro" internos)
+                    const mot = String(State.quoteDescuentoMotivo || '').split(' — ')[0];
+                    const visible = mot && !['Otro', 'Redondeo', 'Ajuste negociado'].includes(mot);
+                    dLbl.innerText = (descuentoMonto > 0 && visible) ? `Descuento (${mot}):` : 'Descuento:';
+                }
                 document.getElementById('pdf-tax').innerText = Utils.formatter.format(ivaMonto);
                 document.getElementById('pdf-total').innerText = Utils.formatter.format(finalTotal);
 
@@ -2110,6 +2308,7 @@ const UI_Controller = {
                 document.getElementById('quote-order-loader').value = '';
                 if (document.getElementById('quote-anticipo')) document.getElementById('quote-anticipo').value = 0;
                 if (document.getElementById('quote-fecha')) document.getElementById('quote-fecha').value = Utils.hoyLocal();
+                State.quoteDescuentoMotivo = null;
                 State.quoteItems = [];
                 this.renderQuoteBuilderItems();
             },
