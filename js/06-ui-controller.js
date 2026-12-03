@@ -462,7 +462,7 @@ const UI_Controller = {
                     margin: 0,
                     filename: `Reporte_Ejecutivo_Socios_${fInicioStr}_al_${fFinStr}.pdf`,
                     image: { type: 'jpeg', quality: 0.98 },
-                    html2canvas: { scale: 2 },
+                    html2canvas: { scale: 2, useCORS: true },
                     jsPDF: { format: 'letter', orientation: 'portrait' }
                 };
             
@@ -2327,7 +2327,7 @@ const UI_Controller = {
                 }
 
                 showToast("Generando archivo PDF...");
-                html2pdf().set({ margin: 0.2, filename: filename, image: { type: 'jpeg', quality: 0.98 }, html2canvas: { scale: 2 }, jsPDF: { format: 'letter', orientation: 'portrait' } })
+                html2pdf().set({ margin: 0.2, filename: filename, image: { type: 'jpeg', quality: 0.98 }, html2canvas: { scale: 2, useCORS: true }, jsPDF: { format: 'letter', orientation: 'portrait' } })
                     .from(document.getElementById('pdf-capture-area')).save();
             },
 
