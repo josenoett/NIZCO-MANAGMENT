@@ -561,20 +561,26 @@
                         ⚠️ Falta correr sql/011: por ahora se toman las órdenes en "Entregado" con fecha de salida en la semana, sin apoyo ni retrabajos.
                     </div>
 
-                    <div class="grid grid-cols-2 md:grid-cols-5 gap-3 text-xs bg-slate-50 border border-slate-100 rounded-2xl p-3">
+                    <div class="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-3 text-xs bg-slate-50 border border-slate-100 rounded-2xl p-3">
                         <label class="flex flex-col gap-1 font-semibold text-slate-500">Tarifa por hora ($)
                             <input id="horas-cfg-tarifa" type="number" min="1" step="1" oninput="Horas_Engine.saveConfig()" class="border rounded-lg px-2 py-1.5 bg-white">
                         </label>
                         <label class="flex flex-col gap-1 font-semibold text-slate-500">% al asignado si hay apoyo
                             <input id="horas-cfg-pct" type="number" min="0" max="100" step="5" oninput="Horas_Engine.saveConfig()" class="border rounded-lg px-2 py-1.5 bg-white">
                         </label>
-                        <label class="flex flex-col gap-1 font-semibold text-slate-500">Meta (h / semana completa)
+                        <label class="flex flex-col gap-1 font-semibold text-slate-500">Meta 1 (h / semana)
                             <input id="horas-cfg-meta" type="number" min="0" step="0.5" placeholder="Sin meta: solo medir" oninput="Horas_Engine.saveConfig()" class="border rounded-lg px-2 py-1.5 bg-white">
                         </label>
-                        <label class="flex flex-col gap-1 font-semibold text-slate-500">Monto del bono ($)
+                        <label class="flex flex-col gap-1 font-semibold text-slate-500">Bono meta 1 ($)
                             <input id="horas-cfg-bono" type="number" min="0" step="50" placeholder="—" oninput="Horas_Engine.saveConfig()" class="border rounded-lg px-2 py-1.5 bg-white">
                         </label>
-                        <label class="flex items-center gap-2 font-semibold text-slate-500 md:pt-5">
+                        <label class="flex flex-col gap-1 font-semibold text-slate-500">Meta 2 (h / semana)
+                            <input id="horas-cfg-meta2" type="number" min="0" step="0.5" placeholder="Opcional" oninput="Horas_Engine.saveConfig()" class="border rounded-lg px-2 py-1.5 bg-white">
+                        </label>
+                        <label class="flex flex-col gap-1 font-semibold text-slate-500">Bono adicional meta 2 ($)
+                            <input id="horas-cfg-bono2" type="number" min="0" step="50" placeholder="—" oninput="Horas_Engine.saveConfig()" class="border rounded-lg px-2 py-1.5 bg-white">
+                        </label>
+                        <label class="flex items-center gap-2 font-semibold text-slate-500 xl:pt-5">
                             <input id="horas-cfg-retrabajos" type="checkbox" onchange="Horas_Engine.saveConfig()"> Restar retrabajos
                         </label>
                     </div>
