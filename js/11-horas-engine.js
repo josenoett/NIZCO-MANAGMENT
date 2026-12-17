@@ -15,6 +15,8 @@
                 pct_principal: 70,
                 meta_horas: null,       // null = solo medir, sin bono
                 monto_bono: null,
+                meta2_horas: null,      // segundo escalón (opcional): bono adicional al superarlo
+                monto_bono2: null,
                 horas_lv: 8,
                 horas_sabado: 6,
                 restar_retrabajos: true
@@ -160,7 +162,12 @@
                         f.eficiencia = f.presentes > 0 ? Math.round(f.horas / f.presentes * 100) : 0;
                         f.metaAjustada = cfg.meta_horas ? this.r2(cfg.meta_horas * f.presentes / base) : null;
                         f.cumple = f.metaAjustada !== null ? f.horas >= f.metaAjustada : null;
-                        f.bono = f.cumple && cfg.monto_bono ? Number(cfg.monto_bono) : 0;
+                        const meta2Valida = cfg.meta_horas && cfg.meta2_horas && cfg.meta2_horas > cfg.meta_horas;
+                        f.metaAjustada2 = meta2Valida ? this.r2(cfg.meta2_horas * f.presentes / base) : null;
+                        f.cumple2 = f.metaAjustada2 !== null ? f.horas >= f.metaAjustada2 : null;
+                        f.nivel = f.cumple2 ? 2 : (f.cumple ? 1 : 0);
+                        f.bono = (f.cumple && cfg.monto_bono ? Number(cfg.monto_bono) : 0)
+                               + (f.cumple2 && cfg.monto_bono2 ? Number(cfg.monto_bono2) : 0);
                         return f;
                     })
                     .sort((a, b) => b.horas - a.horas);
@@ -204,6 +211,8 @@
                     pct_principal: Math.min(100, Math.max(0, num('horas-cfg-pct', true) ?? 70)),
                     meta_horas: num('horas-cfg-meta'),
                     monto_bono: num('horas-cfg-bono'),
+                    meta2_horas: num('horas-cfg-meta2'),
+                    monto_bono2: num('horas-cfg-bono2'),
                     restar_retrabajos: !!document.getElementById('horas-cfg-retrabajos')?.checked
                 };
                 if (!this._saveDebounced) this._saveDebounced = Utils.debounce(() => API_Service.saveConfigValue('bono_productividad', this.config), 600);
@@ -300,6 +309,8 @@
                 set('horas-cfg-pct', this.config.pct_principal);
                 set('horas-cfg-meta', this.config.meta_horas);
                 set('horas-cfg-bono', this.config.monto_bono);
+                set('horas-cfg-meta2', this.config.meta2_horas);
+                set('horas-cfg-bono2', this.config.monto_bono2);
                 const chk = document.getElementById('horas-cfg-retrabajos');
                 if (chk) chk.checked = this.config.restar_retrabajos !== false;
                 const base = document.getElementById('horas-base-semana');
@@ -322,8 +333,13 @@
                 if (aviso) aviso.classList.toggle('hidden', this.sqlInstalado);
                 const modo = document.getElementById('horas-modo');
                 if (modo) {
-                    modo.innerHTML = this.config.meta_horas
-                        ? `Meta: <b>${this.config.meta_horas} h</b> por semana completa (${this.horasSemanaBase()} h presentes)${this.config.monto_bono ? ` · Bono: <b>${Utils.formatter.format(this.config.monto_bono)}</b>` : ''}`
+                    const c = this.config;
+                    const m2Invalida = c.meta2_horas && c.meta_horas && c.meta2_horas <= c.meta_horas;
+                    modo.innerHTML = c.meta_horas
+                        ? `Meta 1: <b>${c.meta_horas} h</b>${c.monto_bono ? ` → ${Utils.formatter.format(c.monto_bono)}` : ''}`
+                          + (c.meta2_horas && !m2Invalida ? ` · Meta 2: <b>${c.meta2_horas} h</b>${c.monto_bono2 ? ` → ${Utils.formatter.format(c.monto_bono2)} adicionales` : ''}` : '')
+                          + ` · por semana completa (${this.horasSemanaBase()} h presentes; se ajusta si hubo ausencias)`
+                          + (m2Invalida ? ' <span class="text-rose-600 font-bold">· La meta 2 debe ser mayor que la meta 1.</span>' : '')
                         : 'Modo medición: aún no hay meta. Mide 3 o 4 semanas y pon la meta un poco arriba del promedio.';
                 }
 
@@ -334,9 +350,13 @@
                 }
 
                 tbody.innerHTML = filas.map((f, i) => {
-                    const estado = f.cumple === null ? '<span class="text-slate-400">—</span>'
-                        : f.cumple ? `<span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">✅ Cumple${f.bono ? ' · ' + Utils.formatter.format(f.bono) : ''}</span>`
-                        : `<span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-bold">Faltan ${this.r2(f.metaAjustada - f.horas)} h</span>`;
+                    const bonoTxt = f.bono ? ' · ' + Utils.formatter.format(f.bono) : '';
+                    let estado;
+                    if (f.cumple === null) estado = '<span class="text-slate-400">—</span>';
+                    else if (f.nivel === 2) estado = `<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-300 font-bold whitespace-nowrap">🏆 Meta 2${bonoTxt}</span>`;
+                    else if (f.nivel === 1) estado = `<span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold whitespace-nowrap">✅ Meta 1${bonoTxt}</span>`
+                        + (f.metaAjustada2 !== null ? `<span class="block text-[10px] text-slate-400 mt-1">Faltan ${this.r2(f.metaAjustada2 - f.horas)} h para meta 2</span>` : '');
+                    else estado = `<span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-bold whitespace-nowrap">Faltan ${this.r2(f.metaAjustada - f.horas)} h</span>`;
                     const detalle = f.ordenes.length
                         ? f.ordenes.map(o => `<span class="inline-block mr-3 ${o.horas < 0 ? 'text-rose-600' : ''}">#${Number(o.id)}: <b>${o.horas} h</b>${o.estimado ? '*' : ''}${o.nota ? ` <span class="text-slate-400">(${esc(o.nota)})</span>` : ''}</span>`).join('')
                         : '<span class="text-slate-400">Sin órdenes entregadas</span>';
@@ -348,7 +368,7 @@
                             </td>
                             <td class="py-3 px-3 text-right">${f.presentes} h${f.ausencia ? `<span class="block text-[10px] text-amber-600">−${f.ausencia} h ausencia</span>` : ''}</td>
                             <td class="py-3 px-3 text-right font-bold ${f.eficiencia >= 80 ? 'text-emerald-600' : f.eficiencia >= 60 ? 'text-slate-700' : 'text-rose-600'}">${f.eficiencia}%</td>
-                            <td class="py-3 px-3 text-right">${f.metaAjustada !== null ? f.metaAjustada + ' h' : '—'}</td>
+                            <td class="py-3 px-3 text-right whitespace-nowrap">${f.metaAjustada !== null ? f.metaAjustada + ' h' : '—'}${f.metaAjustada2 !== null ? `<span class="block text-[10px] text-slate-400">meta 2: ${f.metaAjustada2} h</span>` : ''}</td>
                             <td class="py-3 px-3 text-center">${estado}</td>
                             <td class="py-3 px-3 text-center"><button onclick="document.getElementById('horas-det-${i}').classList.toggle('hidden')" class="text-blue-600 font-bold hover:underline">${f.ordenes.length} orden(es)</button></td>
                         </tr>
@@ -365,7 +385,7 @@
             runSelfTest() {
                 const results = [];
                 const check = (label, actual, expected) => results.push({ label, actual, expected, ok: actual === expected, raw: true });
-                const cfg = { tarifa_hora: 650, pct_principal: 70, meta_horas: 30, monto_bono: 500, horas_lv: 8, horas_sabado: 6, restar_retrabajos: true };
+                const cfg = { tarifa_hora: 650, pct_principal: 70, meta_horas: 30, monto_bono: 500, meta2_horas: 35, monto_bono2: 500, horas_lv: 8, horas_sabado: 6, restar_retrabajos: true };
 
                 check('Horas: semana completa = 46 h (L-V 8 h, sábado 6 h)', this.horasSemanaBase(cfg), 46);
                 check('Horas: concepto con 2.5 h capturadas = 2.5 h aunque el precio cambie',
@@ -409,6 +429,26 @@
                 check('Horas: meta ajustada de Moisés = 30 × 35.5 ÷ 46 = 23.15 h', moi.metaAjustada, 23.15);
                 check('Horas: Marco con semana completa no cumple 30 h (sin bono)', mar.bono, 0);
                 check('Horas: orden con horas estimadas queda marcada', mar.estimadas, 1);
+
+                // Escalones del bono (semana completa: meta 1 = 30 h, meta 2 = 35 h)
+                const esc = horas => this.calcularSemana({
+                    ordenes: [{ id: 50, tecnico_asignado: 'Marco', conceptos: [{ categoria: 'mano-obra', cantidad: 1, precio: 0, horas }] }],
+                    entregas: [{ orden_id: 50 }], mecanicos: [{ id: 3, nombre: 'Marco' }], incidencias: [], lunes, cfg
+                })[0];
+                check('Bono: 29.5 h = sin bono', esc(29.5).bono, 0);
+                check('Bono: 30 h = meta 1 ($500)', esc(30).bono, 500);
+                check('Bono: 34.9 h = meta 1 ($500)', esc(34.9).bono, 500);
+                check('Bono: 35 h = meta 2 ($1,000)', esc(35).bono, 1000);
+                check('Bono: con falta de 8 h, meta 2 ajustada = 35 × 38 ÷ 46 = 28.91 h', this.calcularSemana({
+                    ordenes: [{ id: 50, tecnico_asignado: 'Marco', conceptos: [{ categoria: 'mano-obra', cantidad: 1, precio: 0, horas: 29 }] }],
+                    entregas: [{ orden_id: 50 }], mecanicos: [{ id: 3, nombre: 'Marco' }],
+                    incidencias: [{ personal_id: 3, fecha: '2026-12-15', tipo: 'falta_justificada', fraccion_dia: 1 }], lunes, cfg
+                })[0].metaAjustada2, 28.91);
+                check('Bono: meta 2 menor o igual que meta 1 se ignora', this.calcularSemana({
+                    ordenes: [{ id: 50, tecnico_asignado: 'Marco', conceptos: [{ categoria: 'mano-obra', cantidad: 1, precio: 0, horas: 40 }] }],
+                    entregas: [{ orden_id: 50 }], mecanicos: [{ id: 3, nombre: 'Marco' }], incidencias: [], lunes,
+                    cfg: { ...cfg, meta2_horas: 25 }
+                })[0].bono, 500);
                 return results;
             }
         };
