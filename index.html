@@ -104,6 +104,11 @@
                     <span class="material-icons">assignment</span>
                     <span class="hidden md:inline">Órdenes de Trabajo</span>
                 </button>
+
+                <button onclick="UI_Controller.switchTab('tablero')" id="btn-tablero" class="nav-btn flex flex-col md:flex-row items-center gap-3 px-3 py-3 rounded-xl transition text-slate-500 hover:bg-slate-50 text-sm w-full">
+                    <span class="material-icons">view_kanban</span>
+                    <span class="hidden md:inline">Tablero del Taller</span>
+                </button>
                 
                 <button onclick="UI_Controller.switchTab('nueva-orden')" id="btn-nueva-orden" class="nav-btn flex flex-col md:flex-row items-center gap-3 px-3 py-3 rounded-xl transition text-slate-500 hover:bg-slate-50 text-sm w-full">
                     <span class="material-icons">playlist_add</span>
@@ -462,6 +467,49 @@
             </section>
 
             <!-- PESTAÑA: RENDIMIENTO DE MECÁNICOS -->
+            <section id="tab-tablero" class="tab-content hidden flex flex-col gap-5">
+                <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                    <div>
+                        <h2 class="text-xl font-bold text-slate-900">Tablero del Taller</h2>
+                        <p class="text-sm text-slate-500">Dónde está cada vehículo y quién lo trae. Arrastra las tarjetas o usa ◀ ▶ para cambiar de etapa.</p>
+                    </div>
+                    <div class="flex flex-wrap gap-2 items-center">
+                        <select id="tablero-filtro-mecanico" onchange="Taller_Engine.render()" class="border rounded-xl px-3 py-2 text-xs bg-white"></select>
+                        <input id="tablero-buscar" oninput="Taller_Engine.render()" placeholder="Placas, orden, cliente..." class="border rounded-xl px-3 py-2 text-xs w-44">
+                        <button onclick="Taller_Engine.load()" class="bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold px-3 py-2 rounded-xl text-xs flex items-center gap-1"><span class="material-icons text-sm">refresh</span>Actualizar</button>
+                        <button onclick="UI_Controller.switchTab('nueva-orden')" class="bg-blue-600 hover:bg-blue-700 text-white font-bold px-3 py-2 rounded-xl text-xs flex items-center gap-1"><span class="material-icons text-sm">playlist_add</span>Recibir vehículo</button>
+                    </div>
+                </div>
+
+                <div id="tablero-aviso-sql" class="hidden bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-2xl p-3">
+                    ⚠️ Falta correr <b>sql/011_tablero_taller.sql</b> en Supabase. El tablero funciona con los estados, pero sin estaciones, prioridad, fecha prometida, apoyo ni métricas de tiempo.
+                </div>
+                <div id="tablero-aviso-antiguas" class="hidden bg-slate-50 border border-slate-200 text-slate-600 text-xs rounded-2xl p-3"></div>
+
+                <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+                    <div class="bg-white border border-slate-200 rounded-2xl p-3 shadow-sm"><p class="text-[10px] font-bold text-slate-400 uppercase">En taller</p><p id="tablero-kpi-activos" class="text-2xl font-black text-slate-900">0</p></div>
+                    <div class="bg-white border border-amber-200 rounded-2xl p-3 shadow-sm"><p class="text-[10px] font-bold text-amber-600 uppercase">Esperando refacciones</p><p id="tablero-kpi-refacciones" class="text-2xl font-black text-amber-600">0</p></div>
+                    <div class="bg-white border border-rose-200 rounded-2xl p-3 shadow-sm"><p class="text-[10px] font-bold text-rose-500 uppercase">Atrasados vs promesa</p><p id="tablero-kpi-atrasados" class="text-2xl font-black text-rose-600">0</p></div>
+                    <div class="bg-white border border-rose-200 rounded-2xl p-3 shadow-sm"><p class="text-[10px] font-bold text-rose-500 uppercase">Sin mecánico</p><p id="tablero-kpi-sinasignar" class="text-2xl font-black text-rose-600">0</p></div>
+                    <div class="bg-white border border-emerald-200 rounded-2xl p-3 shadow-sm"><p class="text-[10px] font-bold text-emerald-600 uppercase">Listos para entrega</p><p id="tablero-kpi-listos" class="text-2xl font-black text-emerald-600">0</p></div>
+                    <div class="bg-white border border-slate-200 rounded-2xl p-3 shadow-sm"><p class="text-[10px] font-bold text-slate-400 uppercase">Estaciones ocupadas</p><p id="tablero-kpi-estaciones" class="text-2xl font-black text-slate-900">—</p></div>
+                </div>
+
+                <div id="tablero-estaciones" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2"></div>
+
+                <div id="tablero-board" class="flex gap-3 overflow-x-auto pb-3"></div>
+
+                <div>
+                    <h3 class="text-sm font-black text-slate-700 uppercase mb-2">Cola de trabajo por mecánico</h3>
+                    <div id="tablero-colas" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3"></div>
+                </div>
+
+                <div class="section-finance-view bg-white border border-slate-200 rounded-3xl p-5 shadow-sm">
+                    <h3 class="text-sm font-black text-slate-700 uppercase mb-4">Métricas del taller</h3>
+                    <div id="tablero-metricas"></div>
+                </div>
+            </section>
+
             <section id="tab-rendimiento-mecanicos" class="tab-content hidden flex flex-col gap-6">
                 <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                     <div>
@@ -494,6 +542,62 @@
                             <span>a</span>
                             <input type="date" id="prod-end-date" onchange="UI_Controller.renderMecanicosStats()" class="border border-slate-200 px-2 py-1 rounded-lg bg-white focus:outline-none">
                         </div>
+                    </div>
+                </div>
+
+                <div class="bg-white border border-indigo-200 rounded-3xl p-6 shadow-sm flex flex-col gap-4">
+                    <div class="flex flex-col md:flex-row md:items-start justify-between gap-3">
+                        <div>
+                            <h3 class="font-bold text-slate-800 text-sm uppercase tracking-wider flex items-center gap-2">
+                                <span class="material-icons text-indigo-600">schedule</span> Horas facturadas y bono semanal
+                            </h3>
+                            <p class="text-xs text-slate-500 mt-1">Horas de mano de obra (Chilton / estimación) de las órdenes <b>entregadas</b> en la semana. Semana completa: <b id="horas-base-semana">46 h</b> presentes (L-V 8 h, sábado 6 h), menos lo registrado en Asistencia.</p>
+                            <p id="horas-modo" class="text-xs text-indigo-700 mt-1"></p>
+                        </div>
+                        <select id="horas-semana" onchange="Horas_Engine.cambiarSemana(this.value)" class="bg-slate-50 border border-slate-200 text-xs font-bold rounded-xl px-3 py-2 text-slate-700 cursor-pointer"></select>
+                    </div>
+
+                    <div id="horas-aviso-sql" class="hidden bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-xl p-2">
+                        ⚠️ Falta correr sql/011: por ahora se toman las órdenes en "Entregado" con fecha de salida en la semana, sin apoyo ni retrabajos.
+                    </div>
+
+                    <div class="grid grid-cols-2 md:grid-cols-5 gap-3 text-xs bg-slate-50 border border-slate-100 rounded-2xl p-3">
+                        <label class="flex flex-col gap-1 font-semibold text-slate-500">Tarifa por hora ($)
+                            <input id="horas-cfg-tarifa" type="number" min="1" step="1" oninput="Horas_Engine.saveConfig()" class="border rounded-lg px-2 py-1.5 bg-white">
+                        </label>
+                        <label class="flex flex-col gap-1 font-semibold text-slate-500">% al asignado si hay apoyo
+                            <input id="horas-cfg-pct" type="number" min="0" max="100" step="5" oninput="Horas_Engine.saveConfig()" class="border rounded-lg px-2 py-1.5 bg-white">
+                        </label>
+                        <label class="flex flex-col gap-1 font-semibold text-slate-500">Meta (h / semana completa)
+                            <input id="horas-cfg-meta" type="number" min="0" step="0.5" placeholder="Sin meta: solo medir" oninput="Horas_Engine.saveConfig()" class="border rounded-lg px-2 py-1.5 bg-white">
+                        </label>
+                        <label class="flex flex-col gap-1 font-semibold text-slate-500">Monto del bono ($)
+                            <input id="horas-cfg-bono" type="number" min="0" step="50" placeholder="—" oninput="Horas_Engine.saveConfig()" class="border rounded-lg px-2 py-1.5 bg-white">
+                        </label>
+                        <label class="flex items-center gap-2 font-semibold text-slate-500 md:pt-5">
+                            <input id="horas-cfg-retrabajos" type="checkbox" onchange="Horas_Engine.saveConfig()"> Restar retrabajos
+                        </label>
+                    </div>
+
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left text-xs border-collapse">
+                            <thead>
+                                <tr class="text-slate-400 font-bold uppercase text-[10px] tracking-wider border-b">
+                                    <th class="pb-2 px-3">Mecánico</th>
+                                    <th class="pb-2 px-3 text-right">Horas facturadas</th>
+                                    <th class="pb-2 px-3 text-right">Horas presentes</th>
+                                    <th class="pb-2 px-3 text-right">Eficiencia</th>
+                                    <th class="pb-2 px-3 text-right">Meta ajustada</th>
+                                    <th class="pb-2 px-3 text-center">Bono</th>
+                                    <th class="pb-2 px-3 text-center">Detalle</th>
+                                </tr>
+                            </thead>
+                            <tbody id="horas-tbody" class="divide-y text-slate-700"></tbody>
+                        </table>
+                    </div>
+                    <div class="flex justify-between items-center text-xs border-t pt-3">
+                        <span class="text-slate-400">Eficiencia = horas facturadas ÷ horas presentes. Las horas con * se estimaron porque el concepto no tenía horas capturadas.</span>
+                        <span class="font-bold text-slate-700">Total bonos de la semana: <span id="horas-total-bonos" class="text-emerald-700">$0.00</span></span>
                     </div>
                 </div>
 
@@ -1367,7 +1471,7 @@
                                 <input type="number" id="asis-descuento" min="0" step="0.01" oninput="this.dataset.manual='1'; Attendance_Engine.renderPreview()" class="border rounded-xl px-3 py-2 bg-white">
                                 <span id="asis-ref-diario" class="text-[10px] text-slate-400"></span>
                             </div>
-                            <input type="text" id="asis-notas" placeholder="Notas (opcional) — ej. avisó por WhatsApp" class="border rounded-xl px-3 py-2 bg-white">
+                            <input type="text" id="asis-notas" placeholder="Motivo — obligatorio en faltas (ej. cita médica, no avisó)" class="border rounded-xl px-3 py-2 bg-white">
                             <p id="asis-preview" class="text-[11px] text-blue-700 font-semibold"></p>
                             <button type="submit" class="bg-amber-500 hover:bg-amber-600 text-white font-bold py-2.5 rounded-xl flex items-center justify-center gap-2">
                                 <span class="material-icons text-sm">event_busy</span>Registrar incidencia
@@ -1387,6 +1491,43 @@
                                 </table>
                             </div>
                         </div>
+                    </div>
+                </div>
+
+                <div class="bg-white border border-slate-200 rounded-3xl p-6 shadow-sm flex flex-col gap-4">
+                    <div class="flex flex-col lg:flex-row lg:items-start justify-between gap-3">
+                        <div>
+                            <h3 class="font-bold text-slate-800 text-sm uppercase tracking-wider flex items-center gap-2">
+                                <span class="material-icons text-amber-500">assignment_ind</span> Reporte de asistencia por empleado
+                            </h3>
+                            <p id="asis-rep-periodo" class="text-xs text-slate-500 mt-1"></p>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2 text-xs">
+                            <select id="asis-rep-personal" onchange="Attendance_Engine.renderReporte()" class="border rounded-xl px-3 py-2 bg-white font-bold"></select>
+                            <select id="asis-rep-preset" onchange="Attendance_Engine.onReportePreset()" class="border rounded-xl px-3 py-2 bg-white font-bold">
+                                <option value="este-mes">🗓️ Este mes</option>
+                                <option value="mes-pasado">⏮️ Mes pasado</option>
+                                <option value="este-anio">📊 Este año</option>
+                                <option value="custom">🛠️ Personalizado...</option>
+                            </select>
+                            <span id="asis-rep-fechas" class="hidden flex items-center gap-1">
+                                <input type="date" id="asis-rep-desde" onchange="Attendance_Engine.renderReporte()" class="border rounded-lg px-2 py-1.5">
+                                <span>a</span>
+                                <input type="date" id="asis-rep-hasta" onchange="Attendance_Engine.renderReporte()" class="border rounded-lg px-2 py-1.5">
+                            </span>
+                            <label class="flex items-center gap-1 font-semibold text-slate-600 px-2"><input type="checkbox" id="asis-rep-solofaltas" onchange="Attendance_Engine.renderReporte()"> Solo faltas</label>
+                            <button onclick="Attendance_Engine.exportarPDF()" class="bg-slate-900 hover:bg-slate-800 text-white font-bold px-3 py-2 rounded-xl flex items-center gap-1"><span class="material-icons text-sm">picture_as_pdf</span>PDF</button>
+                            <button onclick="Attendance_Engine.exportarExcel()" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-2 rounded-xl flex items-center gap-1"><span class="material-icons text-sm">grid_on</span>Excel</button>
+                        </div>
+                    </div>
+                    <div id="asis-rep-kpis" class="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-2"></div>
+                    <div class="overflow-x-auto border rounded-2xl max-h-[28rem]">
+                        <table class="w-full text-left">
+                            <thead><tr class="text-[10px] uppercase text-slate-400 border-b bg-slate-50 sticky top-0">
+                                <th class="py-2 px-2">Fecha</th><th id="asis-rep-th-colab" class="py-2 px-2">Colaborador</th><th class="py-2 px-2">Incidencia</th><th class="py-2 px-2">Detalle</th><th class="py-2 px-2">Motivo</th><th class="py-2 px-2 text-right">Descuento</th><th class="py-2 px-2">Registró</th>
+                            </tr></thead>
+                            <tbody id="asis-rep-body"></tbody>
+                        </table>
                     </div>
                 </div>
             </section>
@@ -1608,9 +1749,11 @@
                                 <select id="modal-estado-trabajo" class="w-full border rounded-xl px-3 py-2 text-sm bg-white focus:outline-none cursor-pointer">
                                     <option value="Recepcionado">Recepcionado</option>
                                     <option value="En Diagnóstico">En Diagnóstico</option>
+                                    <option value="Esperando Autorización">Esperando Autorización</option>
                                     <option value="Esperando Refacciones">Esperando Refacciones</option>
                                     <option value="En reparación">En reparación</option>
-                                    <option value="Terminado">Terminado</option>
+                                    <option value="Control de Calidad">Prueba / Control de Calidad</option>
+                                    <option value="Terminado">Terminado (listo para entrega)</option>
                                     <option value="Entregado">Entregado</option>
                                     <option value="Cancelada">Cancelada</option>
                                 </select>
@@ -1858,6 +2001,54 @@
     </div>
 
     <!-- DIÁLOGO CONFIRMACIÓN -->
+    <!-- MODAL TABLERO: EDICIÓN RÁPIDA -->
+    <div id="modal-tablero-edit" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
+        <div class="bg-white rounded-2xl p-6 flex flex-col gap-4 w-full max-w-md text-xs">
+            <div class="flex items-start justify-between">
+                <div>
+                    <h3 id="tablero-edit-titulo" class="font-black text-base text-slate-900"></h3>
+                    <p id="tablero-edit-sub" class="text-slate-500"></p>
+                </div>
+                <button onclick="Taller_Engine.closeEdit()" class="text-slate-400 hover:text-slate-700"><span class="material-icons">close</span></button>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+                <label class="col-span-2 flex flex-col gap-1 font-semibold text-slate-500 uppercase">Etapa
+                    <select id="tablero-edit-estado" class="border rounded-xl px-3 py-2 bg-white normal-case font-normal text-slate-800"></select>
+                </label>
+                <label class="tablero-edit-gestion col-span-2 flex flex-col gap-1 font-semibold text-slate-500 uppercase">Mecánico asignado
+                    <select id="tablero-edit-mecanico" class="border rounded-xl px-3 py-2 bg-white normal-case font-normal text-slate-800"></select>
+                </label>
+                <label class="tablero-edit-gestion tablero-edit-extra col-span-2 flex flex-col gap-1 font-semibold text-slate-500 uppercase">Apoyo (quién más trabajó el carro)
+                    <select id="tablero-edit-apoyo" class="border rounded-xl px-3 py-2 bg-white normal-case font-normal text-slate-800"></select>
+                </label>
+                <label class="tablero-edit-gestion tablero-edit-extra flex flex-col gap-1 font-semibold text-slate-500 uppercase">Estación
+                    <select id="tablero-edit-estacion" class="border rounded-xl px-3 py-2 bg-white normal-case font-normal text-slate-800"></select>
+                </label>
+                <label class="tablero-edit-gestion tablero-edit-extra flex flex-col gap-1 font-semibold text-slate-500 uppercase">Prioridad
+                    <select id="tablero-edit-prioridad" class="border rounded-xl px-3 py-2 bg-white normal-case font-normal text-slate-800">
+                        <option value="Normal">Normal</option>
+                        <option value="Alta">Alta</option>
+                        <option value="Urgente">Urgente</option>
+                    </select>
+                </label>
+                <label class="tablero-edit-gestion tablero-edit-extra col-span-2 flex flex-col gap-1 font-semibold text-slate-500 uppercase">Fecha y hora prometida al cliente
+                    <input type="datetime-local" id="tablero-edit-promesa" class="border rounded-xl px-3 py-2 bg-white normal-case font-normal text-slate-800">
+                </label>
+                <div class="tablero-edit-gestion tablero-edit-extra col-span-2 flex items-center gap-3 bg-rose-50/60 border border-rose-100 rounded-xl p-2">
+                    <label class="flex items-center gap-2 font-semibold text-rose-700"><input type="checkbox" id="tablero-edit-retrabajo"> Es retrabajo / garantía</label>
+                    <input type="number" id="tablero-edit-retrabajo-de" min="1" placeholder="Orden original #" class="border rounded-lg px-2 py-1 w-36 bg-white">
+                </div>
+            </div>
+            <div class="flex items-center justify-between gap-2 pt-2 border-t">
+                <button onclick="Taller_Engine.abrirOrdenCompleta()" class="text-blue-600 font-bold hover:underline">Abrir orden completa</button>
+                <div class="flex gap-2">
+                    <button onclick="Taller_Engine.closeEdit()" class="px-3 py-2 rounded-xl border">Cancelar</button>
+                    <button onclick="Taller_Engine.saveEdit()" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold">Guardar</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <div id="modal-confirm" class="fixed inset-0 bg-slate-900/60 z-[60] flex items-center justify-center p-4 hidden">
         <div class="bg-white rounded-2xl p-6 flex flex-col gap-4 max-w-sm">
             <h3 id="confirm-title" class="font-bold">¿Estás seguro?</h3>
@@ -1998,5 +2189,7 @@
     <script src="js/07-app-init.js"></script>
     <script src="js/08-maintenance-engine.js"></script>
     <script src="js/09-attendance-engine.js"></script>
+    <script src="js/10-taller-engine.js"></script>
+    <script src="js/11-horas-engine.js"></script>
 </body>
 </html>
