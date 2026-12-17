@@ -93,8 +93,8 @@
     <div class="flex flex-1 overflow-hidden">
         
         <!-- BARRA LATERAL -->
-        <aside class="w-20 md:w-64 bg-white border-r border-slate-200 flex flex-col justify-between py-6 shrink-0 font-medium">
-            <nav class="flex flex-col gap-2 px-3">
+        <aside class="w-20 md:w-64 bg-white border-r border-slate-200 flex flex-col justify-between py-4 shrink-0 font-medium min-h-0">
+            <nav class="flex flex-col gap-1 px-3 flex-1 min-h-0 overflow-y-auto [scrollbar-width:thin]">
                 <button onclick="UI_Controller.switchTab('dashboard')" id="btn-dashboard" class="nav-btn active flex flex-col md:flex-row items-center gap-3 px-3 py-3 rounded-xl transition text-blue-600 bg-blue-50/80 text-sm w-full">
                     <span class="material-icons">analytics</span>
                     <span class="hidden md:inline">Panel Financiero</span>
@@ -146,7 +146,7 @@
                 </button>
             </nav>
             
-            <div class="px-3">
+            <div class="px-3 pt-2 mt-2 border-t border-slate-100 shrink-0">
                 <button onclick="UI_Controller.switchTab('config')" id="btn-config" class="nav-btn flex flex-col md:flex-row items-center gap-3 px-3 py-3 rounded-xl transition text-slate-500 hover:bg-slate-50 text-sm w-full">
                     <span class="material-icons">settings</span>
                     <span class="hidden md:inline">Configuración</span>
