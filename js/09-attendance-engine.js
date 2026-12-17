@@ -120,6 +120,7 @@
                 this.onTipoChange(false);
                 this.renderResumen();
                 this.renderLista();
+                this.renderReporte();
             },
 
             onTipoChange(resetDescuento = true) {
@@ -213,6 +214,11 @@
                 const minutos = tipo === 'retardo' ? (parseInt(document.getElementById('asis-minutos').value) || null) : null;
                 const fraccion = this.fraccionActual();
                 const notas = document.getElementById('asis-notas').value.trim() || null;
+                if (!notas && (tipo === 'falta_injustificada' || tipo === 'falta_justificada')) {
+                    showToast('Escribe el motivo de la falta (aunque sea "no avisó").', true);
+                    document.getElementById('asis-notas').focus();
+                    return;
+                }
                 const usuario = document.getElementById('user-display-name')?.innerText || 'Administrador';
 
                 const choque = this.incidencias.find(i => String(i.personal_id) === String(personalId) && i.tipo === tipo && dias.includes(String(i.fecha).split('T')[0]));
@@ -329,6 +335,254 @@
             },
 
             // ------------------------------------------------------------------
+            // Reporte de asistencia por empleado (pantalla, PDF y Excel)
+            // ------------------------------------------------------------------
+            rangoReporte() {
+                const preset = document.getElementById('asis-rep-preset')?.value || 'este-mes';
+                const hoy = new Date();
+                let desde, hasta;
+                if (preset === 'mes-pasado') {
+                    desde = new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1);
+                    hasta = new Date(hoy.getFullYear(), hoy.getMonth(), 0);
+                } else if (preset === 'este-anio') {
+                    desde = new Date(hoy.getFullYear(), 0, 1);
+                    hasta = new Date(hoy.getFullYear(), 11, 31);
+                } else if (preset === 'custom') {
+                    const d = document.getElementById('asis-rep-desde')?.value;
+                    const h = document.getElementById('asis-rep-hasta')?.value;
+                    desde = d ? Utils.parseFechaLocal(d) : new Date(hoy.getFullYear(), hoy.getMonth(), 1);
+                    hasta = h ? Utils.parseFechaLocal(h) : hoy;
+                } else {
+                    desde = new Date(hoy.getFullYear(), hoy.getMonth(), 1);
+                    hasta = new Date(hoy.getFullYear(), hoy.getMonth() + 1, 0);
+                }
+                return { desde: this.iso(desde), hasta: this.iso(hasta) };
+            },
+
+            onReportePreset() {
+                const custom = document.getElementById('asis-rep-preset')?.value === 'custom';
+                document.getElementById('asis-rep-fechas')?.classList.toggle('hidden', !custom);
+                if (custom) {
+                    const { desde, hasta } = this.rangoReporte();
+                    const d = document.getElementById('asis-rep-desde'), h = document.getElementById('asis-rep-hasta');
+                    if (d && !d.value) d.value = desde;
+                    if (h && !h.value) h.value = hasta;
+                }
+                this.renderReporte();
+            },
+
+            // "mié 02 dic 2026"
+            fechaCorta(f) {
+                const d = Utils.parseFechaLocal(String(f).split('T')[0]);
+                const dia = d.toLocaleDateString('es-MX', { weekday: 'short' }).replace('.', '');
+                const mes = d.toLocaleDateString('es-MX', { month: 'short' }).replace('.', '');
+                return `${dia} ${String(d.getDate()).padStart(2, '0')} ${mes} ${d.getFullYear()}`;
+            },
+
+            // Detalle legible de una incidencia (minutos, horas de permiso, etc.)
+            detalleIncidencia(i) {
+                if (i.tipo === 'retardo' && i.minutos) return `${i.minutos} min`;
+                if (i.tipo === 'permiso') {
+                    const f = parseFloat(i.fraccion_dia);
+                    if (f === 1) return 'Día completo';
+                    if (f === 0.5) return 'Medio día';
+                    return `${Math.round(f * this.HORAS_JORNADA * 10) / 10} h`;
+                }
+                return 'Día completo';
+            },
+
+            // Datos del reporte: incidencias filtradas + totales (función pura, probada en el auto-diagnóstico)
+            datosReporte(personalId, desde, hasta, soloFaltas = false, incidencias = this.incidencias) {
+                const filas = (incidencias || [])
+                    .filter(i => {
+                        const f = String(i.fecha).split('T')[0];
+                        if (f < desde || f > hasta) return false;
+                        if (personalId !== 'ALL' && String(i.personal_id) !== String(personalId)) return false;
+                        if (soloFaltas && !['falta_injustificada', 'falta_justificada'].includes(i.tipo)) return false;
+                        return true;
+                    })
+                    .sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)) || String(a.personal_nombre || '').localeCompare(String(b.personal_nombre || '')));
+                const tot = { falta_injustificada: 0, falta_justificada: 0, retardo: 0, minutosRetardo: 0, permiso: 0, horasPermiso: 0, vacaciones: 0, incapacidad: 0, descuento: 0 };
+                filas.forEach(i => {
+                    if (tot[i.tipo] !== undefined) tot[i.tipo] += 1;
+                    if (i.tipo === 'retardo') tot.minutosRetardo += Number(i.minutos) || 0;
+                    if (i.tipo === 'permiso') tot.horasPermiso += (parseFloat(i.fraccion_dia) || 0) * this.HORAS_JORNADA;
+                    tot.descuento += parseFloat(i.descuento) || 0;
+                });
+                tot.horasPermiso = Math.round(tot.horasPermiso * 10) / 10;
+                tot.descuento = Math.round(tot.descuento * 100) / 100;
+                return { filas, tot };
+            },
+
+            leerFiltrosReporte() {
+                const personalId = document.getElementById('asis-rep-personal')?.value || 'ALL';
+                const soloFaltas = !!document.getElementById('asis-rep-solofaltas')?.checked;
+                const { desde, hasta } = this.rangoReporte();
+                const persona = personalId === 'ALL' ? null : this.getPersona(personalId);
+                return { personalId, soloFaltas, desde, hasta, persona };
+            },
+
+            renderReporte() {
+                const sel = document.getElementById('asis-rep-personal');
+                if (!sel) return;
+                const prev = sel.value;
+                // Incluye bajas para poder consultar su historial
+                const todos = [...(State.personal || [])].sort((a, b) => (a.fecha_egreso ? 1 : 0) - (b.fecha_egreso ? 1 : 0) || String(a.nombre).localeCompare(String(b.nombre)));
+                sel.innerHTML = '<option value="ALL">👥 Todos los empleados</option>'
+                    + todos.map(p => `<option value="${p.id}">${Utils.escapeHtml(p.nombre)}${p.fecha_egreso ? ' (Baja)' : ''}</option>`).join('');
+                if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
+
+                const { personalId, soloFaltas, desde, hasta } = this.leerFiltrosReporte();
+                const { filas, tot } = this.datosReporte(personalId, desde, hasta, soloFaltas);
+                const esc = Utils.escapeHtml;
+                const fmt = f => Utils.parseFechaLocal(f).toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric' });
+
+                const kpis = document.getElementById('asis-rep-kpis');
+                if (kpis) {
+                    const k = (label, valor, cls) => `<div class="border rounded-xl p-2 ${cls}"><p class="text-[10px] font-bold uppercase opacity-70">${label}</p><p class="text-lg font-black">${valor}</p></div>`;
+                    kpis.innerHTML = [
+                        k('Faltas injustificadas', tot.falta_injustificada, 'bg-rose-50 text-rose-700 border-rose-200'),
+                        k('Faltas justificadas', tot.falta_justificada, 'bg-amber-50 text-amber-700 border-amber-200'),
+                        soloFaltas ? '' : k('Retardos', `${tot.retardo}<span class="text-xs font-bold"> · ${tot.minutosRetardo} min</span>`, 'bg-orange-50 text-orange-700 border-orange-200'),
+                        soloFaltas ? '' : k('Permisos', `${tot.permiso}<span class="text-xs font-bold"> · ${tot.horasPermiso} h</span>`, 'bg-blue-50 text-blue-700 border-blue-200'),
+                        soloFaltas ? '' : k('Vacaciones', `${tot.vacaciones} d`, 'bg-emerald-50 text-emerald-700 border-emerald-200'),
+                        soloFaltas ? '' : k('Incapacidad', `${tot.incapacidad} d`, 'bg-purple-50 text-purple-700 border-purple-200'),
+                        k('Descontado', Utils.formatter.format(tot.descuento), 'bg-slate-50 text-slate-700 border-slate-200')
+                    ].join('');
+                }
+                const per = document.getElementById('asis-rep-periodo');
+                if (per) per.innerText = `${fmt(desde)} – ${fmt(hasta)} · ${filas.length} registro(s)`;
+
+                const body = document.getElementById('asis-rep-body');
+                if (!body) return;
+                const conColab = personalId === 'ALL';
+                document.getElementById('asis-rep-th-colab')?.classList.toggle('hidden', !conColab);
+                if (!filas.length) {
+                    body.innerHTML = `<tr><td colspan="7" class="p-4 text-center text-xs text-slate-400">Sin ${soloFaltas ? 'faltas' : 'incidencias'} en este periodo.</td></tr>`;
+                    return;
+                }
+                body.innerHTML = filas.map(i => {
+                    const cfg = this.TIPOS[i.tipo] || { label: i.tipo, icon: '', cls: '' };
+                    const f = String(i.fecha).split('T')[0];
+                    const fStr = this.fechaCorta(f);
+                    const desc = parseFloat(i.descuento) || 0;
+                    return `
+                        <tr class="border-b border-slate-100 text-xs align-top">
+                            <td class="py-2 px-2 text-slate-600 whitespace-nowrap">${fStr}</td>
+                            ${conColab ? `<td class="py-2 px-2 font-semibold text-slate-800">${esc(i.personal_nombre || '')}</td>` : ''}
+                            <td class="py-2 px-2"><span class="border rounded-full px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap ${cfg.cls}">${cfg.icon} ${cfg.label}</span></td>
+                            <td class="py-2 px-2 text-slate-500 whitespace-nowrap">${this.detalleIncidencia(i)}</td>
+                            <td class="py-2 px-2 text-slate-700">${i.notas ? esc(i.notas) : '<span class="text-rose-400 italic">Sin motivo capturado</span>'}</td>
+                            <td class="py-2 px-2 text-right whitespace-nowrap ${desc > 0 ? 'text-rose-600 font-bold' : 'text-slate-400'}">${desc > 0 ? '−' + Utils.formatter.format(desc) : '—'}</td>
+                            <td class="py-2 px-2 text-slate-400 text-[10px]">${esc(i.registrado_por || '')}</td>
+                        </tr>`;
+                }).join('');
+            },
+
+            _nombreArchivoReporte(ext) {
+                const { desde, hasta, persona } = this.leerFiltrosReporte();
+                const quien = persona ? String(persona.nombre).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '') : 'Todos';
+                return `Asistencia_${quien}_${desde}_al_${hasta}.${ext}`;
+            },
+
+            exportarExcel() {
+                const { personalId, soloFaltas, desde, hasta } = this.leerFiltrosReporte();
+                const { filas, tot } = this.datosReporte(personalId, desde, hasta, soloFaltas);
+                if (!filas.length) { showToast('No hay registros en ese periodo para exportar.', true); return; }
+                const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+                const lineas = [['Fecha', 'Día', 'Colaborador', 'Incidencia', 'Detalle', 'Motivo', 'Descuento', 'Registrado por'].map(q).join(',')];
+                filas.forEach(i => {
+                    const f = String(i.fecha).split('T')[0];
+                    lineas.push([
+                        f,
+                        Utils.parseFechaLocal(f).toLocaleDateString('es-MX', { weekday: 'long' }),
+                        i.personal_nombre || '',
+                        (this.TIPOS[i.tipo] || {}).label || i.tipo,
+                        this.detalleIncidencia(i),
+                        i.notas || '',
+                        (parseFloat(i.descuento) || 0).toFixed(2),
+                        i.registrado_por || ''
+                    ].map(q).join(','));
+                });
+                lineas.push('');
+                lineas.push([q('Totales'), q(''), q(''), q(`Faltas injustificadas: ${tot.falta_injustificada} · Justificadas: ${tot.falta_justificada} · Retardos: ${tot.retardo} (${tot.minutosRetardo} min) · Permisos: ${tot.permiso} (${tot.horasPermiso} h) · Vacaciones: ${tot.vacaciones} · Incapacidad: ${tot.incapacidad}`), q(''), q(''), q(tot.descuento.toFixed(2)), q('')].join(','));
+                // BOM para que Excel respete acentos
+                const blob = new Blob(['\ufeff' + lineas.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(blob);
+                a.download = this._nombreArchivoReporte('csv');
+                document.body.appendChild(a);
+                a.click();
+                setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+            },
+
+            exportarPDF() {
+                const { personalId, soloFaltas, desde, hasta, persona } = this.leerFiltrosReporte();
+                const { filas, tot } = this.datosReporte(personalId, desde, hasta, soloFaltas);
+                if (!filas.length) { showToast('No hay registros en ese periodo para exportar.', true); return; }
+                const esc = Utils.escapeHtml;
+                const fmt = f => Utils.parseFechaLocal(f).toLocaleDateString('es-MX', { day: '2-digit', month: 'long', year: 'numeric' });
+                const conColab = personalId === 'ALL';
+                const caja = (label, valor, color) => `<td style="border:1px solid #e2e8f0;padding:8px;text-align:center;"><div style="font-size:9px;color:#64748b;text-transform:uppercase;font-weight:700;">${label}</div><div style="font-size:16px;font-weight:900;color:${color};">${valor}</div></td>`;
+                const area = document.createElement('div');
+                area.innerHTML = `
+                    <div style="font-family:Arial,sans-serif;padding:28px;color:#0f172a;font-size:11px;">
+                        <table style="width:100%;font-size:11px;margin-bottom:14px;"><tr>
+                            <td><div style="font-size:18px;font-weight:900;">BEFIX GARAGE</div><div style="font-size:13px;font-weight:700;color:#475569;">Reporte de asistencia${soloFaltas ? ' — Faltas' : ''}</div></td>
+                            <td style="text-align:right;color:#475569;">
+                                <div style="font-weight:700;font-size:13px;color:#0f172a;">${persona ? esc(persona.nombre) : 'Todos los empleados'}</div>
+                                ${persona && persona.rol ? `<div>${esc(persona.rol)}</div>` : ''}
+                                <div>Del ${fmt(desde)} al ${fmt(hasta)}</div>
+                                <div style="font-size:9px;">Generado el ${new Date().toLocaleString('es-MX')}</div>
+                            </td>
+                        </tr></table>
+                        <table style="width:100%;font-size:11px;border-collapse:collapse;margin-bottom:16px;"><tr>
+                            ${caja('Faltas injustificadas', tot.falta_injustificada, '#be123c')}
+                            ${caja('Faltas justificadas', tot.falta_justificada, '#b45309')}
+                            ${soloFaltas ? '' : caja('Retardos', `${tot.retardo} <span style="font-size:10px;">(${tot.minutosRetardo} min)</span>`, '#c2410c')}
+                            ${soloFaltas ? '' : caja('Permisos', `${tot.permiso} <span style="font-size:10px;">(${tot.horasPermiso} h)</span>`, '#1d4ed8')}
+                            ${soloFaltas ? '' : caja('Vacaciones', tot.vacaciones, '#047857')}
+                            ${soloFaltas ? '' : caja('Incapacidad', tot.incapacidad, '#7e22ce')}
+                            ${caja('Descontado', Utils.formatter.format(tot.descuento), '#0f172a')}
+                        </tr></table>
+                        <table style="width:100%;font-size:11px;border-collapse:collapse;">
+                            <thead><tr style="background:#f1f5f9;font-size:9px;text-transform:uppercase;color:#475569;">
+                                <th style="text-align:left;padding:6px;">Fecha</th>
+                                ${conColab ? '<th style="text-align:left;padding:6px;">Colaborador</th>' : ''}
+                                <th style="text-align:left;padding:6px;">Incidencia</th>
+                                <th style="text-align:left;padding:6px;">Detalle</th>
+                                <th style="text-align:left;padding:6px;">Motivo</th>
+                                <th style="text-align:right;padding:6px;">Descuento</th>
+                            </tr></thead>
+                            <tbody>${filas.map(i => {
+                                const f = String(i.fecha).split('T')[0];
+                                const desc = parseFloat(i.descuento) || 0;
+                                return `<tr style="border-bottom:1px solid #e2e8f0;page-break-inside:avoid;">
+                                    <td style="padding:6px;white-space:nowrap;">${this.fechaCorta(f)}</td>
+                                    ${conColab ? `<td style="padding:6px;font-weight:700;">${esc(i.personal_nombre || '')}</td>` : ''}
+                                    <td style="padding:6px;white-space:nowrap;">${(this.TIPOS[i.tipo] || {}).label || esc(i.tipo)}</td>
+                                    <td style="padding:6px;white-space:nowrap;color:#64748b;">${this.detalleIncidencia(i)}</td>
+                                    <td style="padding:6px;">${i.notas ? esc(i.notas) : '<i style="color:#94a3b8;">Sin motivo capturado</i>'}</td>
+                                    <td style="padding:6px;text-align:right;white-space:nowrap;${desc > 0 ? 'color:#be123c;font-weight:700;' : 'color:#94a3b8;'}">${desc > 0 ? '−' + Utils.formatter.format(desc) : '—'}</td>
+                                </tr>`;
+                            }).join('')}</tbody>
+                        </table>
+                        ${persona ? `<table style="width:100%;font-size:11px;margin-top:60px;"><tr>
+                            <td style="width:45%;text-align:center;border-top:1px solid #0f172a;padding-top:4px;">${esc(persona.nombre)}<br><span style="color:#64748b;font-size:9px;">Firma de enterado</span></td>
+                            <td></td>
+                            <td style="width:45%;text-align:center;border-top:1px solid #0f172a;padding-top:4px;">BEFIX GARAGE<br><span style="color:#64748b;font-size:9px;">Autorizó</span></td>
+                        </tr></table>` : ''}
+                    </div>`;
+                html2pdf().set({
+                    margin: 0.3,
+                    filename: this._nombreArchivoReporte('pdf'),
+                    image: { type: 'jpeg', quality: 0.98 },
+                    html2canvas: { scale: 2, useCORS: true },
+                    jsPDF: { unit: 'in', format: 'letter', orientation: 'portrait' }
+                }).from(area).save();
+            },
+
+            // ------------------------------------------------------------------
             // Auto-diagnóstico
             // ------------------------------------------------------------------
             runSelfTest() {
@@ -337,6 +591,23 @@
                 check('Asistencia: día de sueldo de $6,086 = $1,014.33', this.sueldoDiario({ sueldo: 6086 }), 1014.33);
                 check('Asistencia: lunes 28-sep a lunes 5-oct = 7 días laborales (sin domingo)', this.diasLaborales('2026-09-28', '2026-10-05').length, 7);
                 check('Asistencia: domingo solo = 0 días laborales', this.diasLaborales('2026-10-04', '2026-10-04').length, 0);
+                {
+                    const inc = [
+                        { personal_id: 2, fecha: '2026-12-01', tipo: 'falta_injustificada', descuento: 833.33, notas: 'No avisó' },
+                        { personal_id: 2, fecha: '2026-12-02', tipo: 'falta_justificada', descuento: 0, notas: 'Cita médica del hijo' },
+                        { personal_id: 2, fecha: '2026-12-03', tipo: 'retardo', minutos: 20 },
+                        { personal_id: 2, fecha: '2026-12-04', tipo: 'retardo', minutos: 15 },
+                        { personal_id: 2, fecha: '2026-12-05', tipo: 'permiso', fraccion_dia: 0.25 },
+                        { personal_id: 3, fecha: '2026-12-01', tipo: 'falta_injustificada', descuento: 800 },
+                        { personal_id: 2, fecha: '2026-11-30', tipo: 'falta_injustificada', descuento: 833.33 }
+                    ];
+                    const r = this.datosReporte(2, '2026-12-01', '2026-12-31', false, inc);
+                    check('Asistencia (reporte): solo el empleado y el periodo elegidos = 5 registros', r.filas.length, 5);
+                    check('Asistencia (reporte): retardos suman 35 min', r.tot.minutosRetardo, 35);
+                    check('Asistencia (reporte): permiso de 0.25 día = 2 h', r.tot.horasPermiso, 2);
+                    check('Asistencia (reporte): solo faltas = 2 registros', this.datosReporte(2, '2026-12-01', '2026-12-31', true, inc).filas.length, 2);
+                    check('Asistencia (reporte): todos los empleados, faltas injustificadas de diciembre = 2', this.datosReporte('ALL', '2026-12-01', '2026-12-31', true, inc).tot.falta_injustificada, 2);
+                }
                 const backup = this.incidencias;
                 try {
                     this.incidencias = [

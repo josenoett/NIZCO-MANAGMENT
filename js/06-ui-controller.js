@@ -29,6 +29,14 @@ const UI_Controller = {
                     }, 50);
                 }
 
+                if (tabId === 'rendimiento-mecanicos') {
+                    Horas_Engine.load();
+                }
+
+                if (tabId === 'tablero') {
+                    Taller_Engine.load();
+                }
+
                 if (tabId === 'mantenimiento') {
                     API_Service.fetchOrders(); // para autocompletar datos del vehículo desde órdenes previas
                     Maintenance_Engine.load();
@@ -719,6 +727,8 @@ const UI_Controller = {
                     switch(o.estado) {
                       case 'Recepcionado': estadoBadgeColor = "bg-blue-50 text-blue-700 border-blue-200"; break;
                       case 'En Diagnóstico': estadoBadgeColor = "bg-purple-50 text-purple-700 border-purple-200"; break;
+                      case 'Esperando Autorización': estadoBadgeColor = "bg-cyan-50 text-cyan-700 border-cyan-200"; break;
+                      case 'Control de Calidad': estadoBadgeColor = "bg-pink-50 text-pink-700 border-pink-200"; break;
                       case 'Esperando Refacciones': estadoBadgeColor = "bg-amber-50 text-amber-700 border-amber-200"; break;
                       case 'En reparación': estadoBadgeColor = "bg-indigo-50 text-indigo-700 border-indigo-200"; break;
                       case 'Terminado': estadoBadgeColor = "bg-emerald-50 text-emerald-700 border-emerald-200"; break;
@@ -1251,7 +1261,9 @@ const UI_Controller = {
             updateNewOrderConceptRow(idx, field, val) {
                 if(field=='cantidad') State.newOrderConcepts[idx].cantidad = parseInt(val)||1;
                 else if(field=='precio') State.newOrderConcepts[idx].precio = parseFloat(val)||0;
+                else if(field=='horas') { const h = parseFloat(val); State.newOrderConcepts[idx].horas = isNaN(h) ? '' : Math.max(0, h); }
                 else State.newOrderConcepts[idx][field] = val;
+                if (field === 'categoria') { this.renderNewOrderConcepts(); return; }
                 this.calculateNewOrderTotals();
             },
             calculateNewOrderTotals() {
@@ -1265,6 +1277,13 @@ const UI_Controller = {
                 document.getElementById('new-order-total-ref').innerText = Utils.formatter.format(r);
                 document.getElementById('new-order-total-general').innerText = Utils.formatter.format(total);
             },
+            // Sugerencia de horas (importe ÷ tarifa) cuando el concepto de mano de obra aún no tiene horas
+            placeholderHoras(item) {
+                const tarifa = (typeof Horas_Engine !== 'undefined' && Horas_Engine.config.tarifa_hora) || 650;
+                const importe = (Number(item.cantidad) || 0) * (Number(item.precio) || 0);
+                return importe > 0 ? `≈${Math.round(importe / tarifa * 10) / 10} h` : 'horas';
+            },
+
             renderNewOrderConcepts() {
                 const c = document.getElementById('new-order-concepts-container'); if(!c) return;
                 c.innerHTML = State.newOrderConcepts.map((item, idx) => {
@@ -1274,6 +1293,7 @@ const UI_Controller = {
                             <input type="text" value="${Utils.escapeHtml(item.descripcion)}" oninput="UI_Controller.updateNewOrderConceptRow(${idx},'descripcion',this.value)" placeholder="Concepto (Ej. Cambio de balatas)" class="flex-1 text-xs p-1 focus:outline-none">
                             <select onchange="UI_Controller.updateNewOrderConceptRow(${idx},'categoria',this.value)" class="text-xs bg-white border rounded"><option value="refacciones" ${item.categoria==='refacciones'?'selected':''}>Refacc.</option><option value="mano-obra" ${item.categoria==='mano-obra'?'selected':''}>Mano Obra</option></select>
                             <input type="number" step="any" value="${Number(item.cantidad) || 0}" oninput="UI_Controller.updateNewOrderConceptRow(${idx},'cantidad',this.value)" class="w-10 text-center text-xs border rounded focus:outline-none">
+                            ${item.categoria==='mano-obra' ? `<input type="number" step="0.1" min="0" value="${item.horas === undefined || item.horas === '' ? '' : Number(item.horas)}" oninput="UI_Controller.updateNewOrderConceptRow(${idx},'horas',this.value)" placeholder="${UI_Controller.placeholderHoras(item)}" title="Horas de mano de obra (Chilton / estimación). Cuentan para la productividad del mecánico." class="w-14 text-center text-xs border border-indigo-200 bg-indigo-50/50 rounded focus:outline-none ${State.currentRole==='Mecánico'?'hidden':''}">` : ''}
                             <input type="number" step="any" value="${Number(precioDisplay) || ''}" placeholder="0.00" oninput="UI_Controller.updateNewOrderConceptRow(${idx},'precio',this.value)" class="w-20 text-right text-xs border rounded focus:outline-none ${State.currentRole==='Mecánico'?'hidden':''}">
                             <button type="button" onclick="UI_Controller.deleteNewOrderConceptRow(${idx})" class="text-rose-500"><span class="material-icons text-sm">delete</span></button>
                         </div>`;
@@ -1655,7 +1675,9 @@ const UI_Controller = {
             updateModalConceptRow(idx, field, val) {
                 if(field=='cantidad') State.modalEditingConcepts[idx].cantidad = parseInt(val)||1;
                 else if(field=='precio') State.modalEditingConcepts[idx].precio = parseFloat(val)||0;
+                else if(field=='horas') { const h = parseFloat(val); State.modalEditingConcepts[idx].horas = isNaN(h) ? '' : Math.max(0, h); }
                 else State.modalEditingConcepts[idx][field] = val;
+                if (field === 'categoria') { this.renderModalConcepts(); return; }
                 this.calculateModalTotals();
             },
             // Lee el descuento capturado en el modal. Devuelve monto, motivo final y si es válido.
@@ -1704,6 +1726,7 @@ const UI_Controller = {
                             <input type="text" value="${Utils.escapeHtml(item.descripcion)}" oninput="UI_Controller.updateModalConceptRow(${idx},'descripcion',this.value)" class="flex-1 border p-0.5 focus:outline-none">
                             <select onchange="UI_Controller.updateModalConceptRow(${idx},'categoria',this.value)" class="bg-white border"><option value="refacciones" ${item.categoria==='refacciones'?'selected':''}>Refacc.</option><option value="mano-obra" ${item.categoria==='mano-obra'?'selected':''}>Trabajo</option></select>
                             <input type="number" step="any" value="${Number(item.cantidad) || 0}" oninput="UI_Controller.updateModalConceptRow(${idx},'cantidad',this.value)" class="w-10 text-center border focus:outline-none">
+                            ${item.categoria==='mano-obra' ? `<input type="number" step="0.1" min="0" value="${item.horas === undefined || item.horas === '' ? '' : Number(item.horas)}" oninput="UI_Controller.updateModalConceptRow(${idx},'horas',this.value)" placeholder="${UI_Controller.placeholderHoras(item)}" title="Horas de mano de obra (Chilton / estimación). Cuentan para la productividad del mecánico." class="w-12 text-center border border-indigo-200 bg-indigo-50/50 focus:outline-none ${State.currentRole==='Mecánico'?'hidden':''}">` : ''}
                             <input type="number" step="any" value="${Number(precioDisplay) || ''}" placeholder="0.00" oninput="UI_Controller.updateModalConceptRow(${idx},'precio',this.value)" class="w-16 text-right border focus:outline-none ${State.currentRole==='Mecánico'?'hidden':''}">
                             <button onclick="UI_Controller.deleteModalConceptRow(${idx})" class="text-rose-500"><span class="material-icons text-xs">delete</span></button>
                         </div>`;
@@ -2681,7 +2704,7 @@ const UI_Controller = {
                     cont.innerHTML = `<p class="text-xs text-slate-400 flex items-center gap-2"><span class="material-icons text-sm animate-spin">progress_activity</span> Ejecutando pruebas...</p>`;
                 }
 
-                const results = [...(await Financial_Engine.runSelfTest()), ...Maintenance_Engine.runSelfTest(), ...Attendance_Engine.runSelfTest()];
+                const results = [...(await Financial_Engine.runSelfTest()), ...Maintenance_Engine.runSelfTest(), ...Attendance_Engine.runSelfTest(), ...Taller_Engine.runSelfTest(), ...Horas_Engine.runSelfTest()];
                 const okCount = results.filter(r => r.ok).length;
                 const total = results.length;
 
